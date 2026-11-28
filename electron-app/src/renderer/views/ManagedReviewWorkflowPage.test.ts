@@ -30,7 +30,7 @@ vi.mock('vue-router', () => ({
 }));
 
 vi.mock('@/components/layout/StepPageShell.vue', () => ({
-  default: { name: 'StepPageShell', template: '<div><slot /></div>' },
+  default: { name: 'StepPageShell', template: '<div><slot name="header" /><slot /></div>' },
 }));
 
 const { panelRefreshes } = vi.hoisted(() => ({ panelRefreshes: { count: 0 } }));

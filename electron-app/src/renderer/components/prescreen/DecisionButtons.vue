@@ -34,14 +34,14 @@ const emit = defineEmits<{
 
 <template>
   <div
-    class="flex items-center justify-center gap-4 h-[56px] shrink-0"
+    class="flex flex-wrap items-center gap-2 w-full max-w-xl mx-auto shrink-0"
     :data-testid="`${testIdPrefix}-decision-bar`"
   >
     <template v-if="decision === 'undecided' || editable">
       <Button
         variant="outline"
         size="lg"
-        class="min-w-[150px] h-11 text-base border-l-[3px] border-l-destructive hover:bg-destructive/5 hover:border-l-destructive"
+        class="flex-1 basis-[7rem] h-11 px-3 gap-1.5 text-base border-l-[3px] border-l-destructive hover:bg-destructive/5 hover:border-l-destructive"
         :class="decision === 'excluded' && 'bg-destructive/10 border-destructive/40 font-semibold'"
         :aria-pressed="editable ? decision === 'excluded' : undefined"
         :data-testid="`${testIdPrefix}-btn-exclude`"
@@ -60,7 +60,7 @@ const emit = defineEmits<{
       <Button
         variant="outline"
         size="lg"
-        class="min-w-[150px] h-11 text-base border-l-[3px] border-l-green-600 hover:bg-green-600/5 hover:border-l-green-600"
+        class="flex-1 basis-[7rem] h-11 px-3 gap-1.5 text-base border-l-[3px] border-l-green-600 hover:bg-green-600/5 hover:border-l-green-600"
         :class="decision === 'included' && 'bg-green-600/10 border-green-600/40 font-semibold'"
         :aria-pressed="editable ? decision === 'included' : undefined"
         :data-testid="`${testIdPrefix}-btn-include`"
@@ -78,8 +78,9 @@ const emit = defineEmits<{
 
       <Button
         v-if="editable && decision !== 'undecided' && showSkipToNext"
-        variant="outline"
+        variant="ghost"
         size="lg"
+        class="basis-full h-9 text-muted-foreground hover:text-foreground"
         :data-testid="`${testIdPrefix}-btn-skip-to-undecided`"
         @click="emit('skip-to-next')"
       >
@@ -90,7 +91,7 @@ const emit = defineEmits<{
 
     <template v-else>
       <div
-        class="flex items-center gap-2 px-4 py-2 rounded-md border"
+        class="flex-1 basis-[7rem] flex items-center justify-center gap-2 px-4 h-11 rounded-md border"
         :class="
           decision === 'included'
             ? 'bg-green-600/10 text-green-600 border-green-600/30 dark:text-green-500'
@@ -109,6 +110,7 @@ const emit = defineEmits<{
         v-if="showSkipToNext"
         variant="outline"
         size="lg"
+        class="flex-1 basis-[7rem]"
         :data-testid="`${testIdPrefix}-btn-skip-to-undecided`"
         @click="emit('skip-to-next')"
       >
