@@ -64,6 +64,19 @@ const collaborators = ref<GitHubCollaborator[]>([]);
 const isLoadingCollaborators = ref(false);
 const reviewerA = ref('');
 const reviewerB = ref('');
+// 'pair' is two reviewers who screen independently and reconcile; 'alone' is
+// the signed-in user as the only reviewer, with nobody to reconcile against.
+const reviewMode = ref<'pair' | 'alone'>('pair');
+const isAlone = computed(() => reviewMode.value === 'alone');
+const myLogin = computed(() => auth.user?.login ?? '');
+const reviewerLogins = computed(() =>
+  isAlone.value ? [myLogin.value] : [reviewerA.value, reviewerB.value],
+);
+const reviewersChosen = computed(() =>
+  isAlone.value
+    ? !!myLogin.value
+    : !!reviewerA.value && !!reviewerB.value && reviewerA.value !== reviewerB.value,
+);
 
 // Invite collaborator state
 const showInviteForm = ref(false);
@@ -194,14 +207,14 @@ async function createBranches(task: ManagedReviewTask, launchRef: string) {
 }
 
 async function createTask() {
-  if (!projects.currentProjectId || !reviewerA.value || !reviewerB.value) return;
+  if (!projects.currentProjectId || !reviewersChosen.value) return;
 
   isCreating.value = true;
   try {
     const response = await backend.call('create_managed_review_task', {
       project_id: projects.currentProjectId,
       kind: props.kind,
-      reviewer_logins: [reviewerA.value, reviewerB.value],
+      reviewer_logins: reviewerLogins.value,
       created_by: auth.user?.login ?? 'local-user',
     });
 
@@ -221,7 +234,7 @@ async function createTask() {
       : '';
     notifications.success(
       `${kindLabel.value} task created`,
-      `Reviewer branches ready${enrichSuffix}`,
+      `${isAlone.value ? 'Your review branch is' : 'Reviewer branches are'} ready${enrichSuffix}`,
     );
     reviewerA.value = '';
     reviewerB.value = '';
@@ -422,68 +435,103 @@ defineExpose({ refreshData, activeTask, tasks });
 
       <!-- Create task form (when no active task) -->
       <div v-if="!activeTask" class="space-y-4">
-        <div class="flex items-start gap-3">
-          <div>
-            <h3 class="text-sm font-medium">Assign Reviewers</h3>
-            <p class="text-xs text-muted-foreground mt-0.5">
-              {{ isLoadingCollaborators ? 'Loading collaborators...' : `${collaborators.length} collaborator${collaborators.length === 1 ? '' : 's'} available` }}
-            </p>
-          </div>
-          <Button
-            v-if="remoteUrl && !showInviteForm"
-            variant="ghost"
-            size="sm"
-            class="gap-1.5 text-xs h-7"
-            :disabled="!connection.isOnline"
-            :title="connection.isOnline ? undefined : offlineTooltip"
-            @click="showInviteForm = true"
+        <div class="space-y-1.5">
+          <h3 class="text-sm font-medium">Reviewers</h3>
+          <div
+            class="inline-flex rounded-md border border-border p-0.5"
+            role="radiogroup"
+            :aria-label="`${kindLabel} mode`"
+            data-testid="review-mode-toggle"
           >
-            <UserPlus class="h-3.5 w-3.5" />
-            Invite
-          </Button>
+            <button
+              v-for="option in ([{ id: 'pair', label: 'Pair' }, { id: 'alone', label: 'Alone' }] as const)"
+              :key="option.id"
+              type="button"
+              role="radio"
+              :aria-checked="reviewMode === option.id"
+              class="px-3 py-1 text-xs font-medium rounded-sm transition-colors"
+              :class="reviewMode === option.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+              :data-testid="`review-mode-${option.id}`"
+              @click="reviewMode = option.id"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+          <p class="text-xs text-muted-foreground">
+            {{ isAlone
+              ? 'You review every record yourself. There is nobody to disagree with, so your decisions are applied as they are.'
+              : 'Two reviewers screen the same records independently, then reconcile their differences.' }}
+          </p>
         </div>
 
-        <CollaboratorInviteForm
-          v-if="showInviteForm"
-          v-model="inviteUsername"
-          :remote-url="remoteUrl!"
-          :exclude-logins="excludeInviteLogins"
-          :disabled="!connection.isOnline"
-          :is-inviting="isInviting"
-          class="max-w-md"
-          placeholder="GitHub username to invite..."
-          @submit="inviteCollaborator"
-          @cancel="showInviteForm = false; inviteUsername = ''"
-        />
-
-        <!-- Reviewer selection dropdowns -->
-        <div class="grid gap-4 md:grid-cols-2 max-w-md">
-          <div class="space-y-1.5" data-testid="reviewer-a-selector">
-            <label class="text-xs font-medium text-muted-foreground">Reviewer A</label>
-            <ReviewerSelector
-              v-model="reviewerA"
-              :collaborators="collaborators"
-              :exclude-login="reviewerB"
-              :disabled="isLoadingCollaborators"
-              placeholder="Select reviewer A..."
-            />
-          </div>
-          <div class="space-y-1.5" data-testid="reviewer-b-selector">
-            <label class="text-xs font-medium text-muted-foreground">Reviewer B</label>
-            <ReviewerSelector
-              v-model="reviewerB"
-              :collaborators="collaborators"
-              :exclude-login="reviewerA"
-              :disabled="isLoadingCollaborators"
-              placeholder="Select reviewer B..."
-            />
-          </div>
+        <div v-if="isAlone" class="text-sm" data-testid="alone-reviewer">
+          Reviewer: <span class="font-medium">{{ myLogin || 'not signed in' }}</span>
         </div>
+
+        <template v-else>
+          <div class="flex items-start gap-3">
+            <div>
+              <h3 class="text-sm font-medium">Assign Reviewers</h3>
+              <p class="text-xs text-muted-foreground mt-0.5">
+                {{ isLoadingCollaborators ? 'Loading collaborators...' : `${collaborators.length} collaborator${collaborators.length === 1 ? '' : 's'} available` }}
+              </p>
+            </div>
+            <Button
+              v-if="remoteUrl && !showInviteForm"
+              variant="ghost"
+              size="sm"
+              class="gap-1.5 text-xs h-7"
+              :disabled="!connection.isOnline"
+              :title="connection.isOnline ? undefined : offlineTooltip"
+              @click="showInviteForm = true"
+            >
+              <UserPlus class="h-3.5 w-3.5" />
+              Invite
+            </Button>
+          </div>
+
+          <CollaboratorInviteForm
+            v-if="showInviteForm"
+            v-model="inviteUsername"
+            :remote-url="remoteUrl!"
+            :exclude-logins="excludeInviteLogins"
+            :disabled="!connection.isOnline"
+            :is-inviting="isInviting"
+            class="max-w-md"
+            placeholder="GitHub username to invite..."
+            @submit="inviteCollaborator"
+            @cancel="showInviteForm = false; inviteUsername = ''"
+          />
+
+          <!-- Reviewer selection dropdowns -->
+          <div class="grid gap-4 md:grid-cols-2 max-w-md">
+            <div class="space-y-1.5" data-testid="reviewer-a-selector">
+              <label class="text-xs font-medium text-muted-foreground">Reviewer A</label>
+              <ReviewerSelector
+                v-model="reviewerA"
+                :collaborators="collaborators"
+                :exclude-login="reviewerB"
+                :disabled="isLoadingCollaborators"
+                placeholder="Select reviewer A..."
+              />
+            </div>
+            <div class="space-y-1.5" data-testid="reviewer-b-selector">
+              <label class="text-xs font-medium text-muted-foreground">Reviewer B</label>
+              <ReviewerSelector
+                v-model="reviewerB"
+                :collaborators="collaborators"
+                :exclude-login="reviewerA"
+                :disabled="isLoadingCollaborators"
+                placeholder="Select reviewer B..."
+              />
+            </div>
+          </div>
+        </template>
 
         <div class="flex items-center gap-3">
           <Button
             size="sm"
-            :disabled="isReadOnly || isCreating || !readiness?.ready || !reviewerA || !reviewerB || reviewerA === reviewerB || (showCriteria && criteriaCount === 0) || !connection.isOnline"
+            :disabled="isReadOnly || isCreating || !readiness?.ready || !reviewersChosen || (showCriteria && criteriaCount === 0) || !connection.isOnline"
             :title="connection.isOnline ? undefined : offlineTooltip"
             data-testid="launch-managed-task-btn"
             @click="createTask"
@@ -491,7 +539,7 @@ defineExpose({ refreshData, activeTask, tasks });
             <Loader2 v-if="isCreating" class="h-3 w-3 mr-1 animate-spin" />
             {{ launchButtonLabel }}
           </Button>
-          <span v-if="reviewerA && reviewerB && reviewerA === reviewerB" class="text-xs text-destructive">
+          <span v-if="!isAlone && reviewerA && reviewerB && reviewerA === reviewerB" class="text-xs text-destructive">
             Reviewers must be different
           </span>
           <span v-else-if="showCriteria && criteriaCount === 0" class="text-xs text-destructive">

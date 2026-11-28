@@ -326,6 +326,108 @@ class TestManagedReviewJSONRPC:
             assert progress["completed_count"] == 2
             assert progress["pending_count"] == 0
 
+    def test_prescreen_task_alone_reconciles_on_the_one_reviewers_decisions(self):
+        def rec(rid, status):
+            return {
+                "ID": rid,
+                "origin": f"import.bib/{rid}",
+                "status": status,
+                "title": f"Title {rid}",
+                "author": "Doe, Jane",
+                "year": "2021",
+                "journal": "Journal A",
+            }
+
+        self._commit_records(
+            [rec("R1", "md_processed"), rec("R2", "md_processed")],
+            "Add prescreen records",
+        )
+
+        create_response = _request(
+            "create_managed_review_task",
+            self.project_id,
+            self.base_path,
+            kind="prescreen",
+            reviewer_logins=["alice"],
+            created_by="alice",
+        )
+        assert "error" not in create_response
+        task = create_response["result"]["task"]
+        assert task["mode"] == "single_reviewer"
+        assert [r["role"] for r in task["reviewers"]] == ["reviewer_a"]
+        assert len(task["reviewer_progress"]) == 1
+        self._create_local_review_branches(task, create_response["result"]["launch_ref"])
+
+        self.repo.git.checkout(task["reviewers"][0]["branch_name"])
+        self._commit_records(
+            [
+                rec("R1", "rev_prescreen_included"),
+                rec("R2", "rev_prescreen_excluded"),
+            ],
+            "Alice decisions",
+        )
+        self.repo.git.checkout("dev")
+
+        preview = _request(
+            "get_reconciliation_preview",
+            self.project_id,
+            self.base_path,
+            task_id=task["id"],
+        )["result"]
+        assert preview["summary"]["auto_resolved_count"] == 2
+        assert preview["summary"]["manual_conflict_count"] == 0
+        assert preview["summary"]["pending_count"] == 0
+
+        apply_response = _request(
+            "apply_reconciliation",
+            self.project_id,
+            self.base_path,
+            task_id=task["id"],
+            resolved_by="alice",
+        )
+        assert "error" not in apply_response
+
+        review_manager = colrev.review_manager.ReviewManager(path_str=str(self.test_dir))
+        review_manager.get_prescreen_operation(notify_state_transition_operation=False)
+        records = review_manager.dataset.load_records_dict()
+        assert records["R1"]["colrev_status"].name == "rev_prescreen_included"
+        assert records["R2"]["colrev_status"].name == "rev_prescreen_excluded"
+
+        export = _request(
+            "export_reconciliation_audit",
+            self.project_id,
+            self.base_path,
+            task_id=task["id"],
+            format="csv",
+        )
+        assert "error" not in export
+        assert "alice" in export["result"]["content"]
+
+    def test_task_needs_one_or_two_distinct_reviewers(self):
+        self._commit_records(
+            [
+                {
+                    "ID": "R1",
+                    "origin": "import.bib/R1",
+                    "status": "md_processed",
+                    "title": "Alpha",
+                    "author": "Doe, Jane",
+                    "year": "2021",
+                    "journal": "Journal A",
+                }
+            ],
+            "Add prescreen records",
+        )
+        for logins in ([], ["a", "b", "c"], ["a", "a"]):
+            response = _request(
+                "create_managed_review_task",
+                self.project_id,
+                self.base_path,
+                kind="prescreen",
+                reviewer_logins=logins,
+            )
+            assert "error" in response
+
     def test_screen_task_reconciliation_uses_criteria(self):
         criterion_response = _request(
             "add_screening_criterion",

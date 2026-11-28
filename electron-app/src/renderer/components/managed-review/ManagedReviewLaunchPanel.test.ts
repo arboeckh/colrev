@@ -138,4 +138,69 @@ describe('ManagedReviewLaunchPanel', () => {
 
     expect(ctx.mock.rpc.callsTo('cancel_managed_review_task')[0].params.task_id).toBe('screen-1');
   });
+  describe('with no task running', () => {
+    function launchable() {
+      ctx.mock.rpc
+        .on('list_managed_review_tasks', (p) => tasksResponse(p.kind, []))
+        .on('get_managed_review_task_readiness', (p) => ({
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          kind: p.kind,
+          ready: true,
+          current_branch: 'dev',
+          eligible_count: 5,
+          eligible_record_ids: ['R1'],
+          eligible_state: 'md_processed',
+          issues: [],
+          tracking: {} as never,
+        }))
+        .on('create_managed_review_task', (p) => {
+          const logins = p.reviewer_logins as string[];
+          const created = task(p.kind, 0);
+          created.reviewers = created.reviewers.slice(0, logins.length);
+          return {
+            success: true,
+            project_id: TEST_PROJECT_ID,
+            task: created,
+            launch_ref: 'abc',
+            enriched_count: 0,
+            enrichment_failed_count: 0,
+            enrichment_skipped_count: 0,
+          };
+        });
+    }
+
+    it('defaults to a pair and needs two reviewers', async () => {
+      launchable();
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.find('[data-testid="reviewer-a-selector"]').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="review-mode-pair"]').attributes('aria-checked')).toBe('true');
+      expect(
+        wrapper.get('[data-testid="launch-managed-task-btn"]').attributes('disabled'),
+      ).toBeDefined();
+    });
+
+    it('alone: asks for no reviewer and launches with only the signed-in user', async () => {
+      launchable();
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+      await flushPromises();
+
+      await wrapper.get('[data-testid="review-mode-alone"]').trigger('click');
+
+      expect(wrapper.find('[data-testid="reviewer-a-selector"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="reviewer-b-selector"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="alone-reviewer"]').text()).toContain('alice');
+      const launch = wrapper.get('[data-testid="launch-managed-task-btn"]');
+      expect(launch.attributes('disabled')).toBeUndefined();
+
+      await launch.trigger('click');
+      await flushPromises();
+
+      const call = ctx.mock.rpc.callsTo('create_managed_review_task')[0];
+      expect(call.params.reviewer_logins).toEqual(['alice']);
+      expect(ctx.mock.git.createLocalBranch).toHaveBeenCalledTimes(1);
+    });
+  });
 });

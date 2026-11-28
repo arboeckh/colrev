@@ -221,7 +221,7 @@ defineExpose({ refreshData, tryAutoStart });
 
     <div v-else-if="!displayTask" class="text-sm text-muted-foreground">
       No {{ kindLabel.toLowerCase() }} task to reconcile. Launch a managed task first,
-      then come back once both reviewers have finished.
+      then come back once the review is finished.
     </div>
 
     <template v-else>

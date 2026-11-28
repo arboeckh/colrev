@@ -630,9 +630,12 @@ class ManagedReviewService:
         if kind not in SUPPORTED_KINDS:
             raise ValueError(f"Unsupported managed review kind: {kind}")
 
-        if len(reviewer_logins) != 2:
-            raise ValueError("Exactly two reviewer logins are required.")
-        if len(set(reviewer_logins)) != 2:
+        # One reviewer works alone; two work as a pair. The one-reviewer task
+        # runs through the same launch / review / reconcile flow, with nobody to
+        # disagree with: every decision resolves automatically.
+        if len(reviewer_logins) not in (1, 2):
+            raise ValueError("One or two reviewer logins are required.")
+        if len(set(reviewer_logins)) != len(reviewer_logins):
             raise ValueError("Reviewer logins must be unique.")
 
         readiness = self.get_task_readiness(kind=kind)
@@ -679,7 +682,11 @@ class ManagedReviewService:
         task = {
             "id": task_id,
             "kind": kind,
-            "mode": "double_screen_same_set",
+            "mode": (
+                "single_reviewer"
+                if len(reviewers) == 1
+                else "double_screen_same_set"
+            ),
             "state": "active",
             "base_branch": "dev",
             "base_commit": git_repo.head.commit.hexsha,
@@ -921,18 +928,10 @@ class ManagedReviewService:
                 items.append(item)
                 continue
 
-            first_decision = reviewer_entries[0]
-            second_decision = reviewer_entries[1]
-            if (
-                first_decision["status"] == second_decision["status"]
-                and first_decision["criteria_string"] == second_decision["criteria_string"]
-            ):
+            auto_resolution = self._auto_resolution(reviewer_entries)
+            if auto_resolution is not None:
                 item["status"] = "auto"
-                item["auto_resolution"] = {
-                    "selected_reviewer": first_decision["role"],
-                    "status": first_decision["status"],
-                    "criteria_string": first_decision["criteria_string"],
-                }
+                item["auto_resolution"] = auto_resolution
                 summary["auto_resolved_count"] += 1
             else:
                 item["status"] = "conflict"
@@ -945,6 +944,27 @@ class ManagedReviewService:
             "task": self._serialize_task(task=task),
             "summary": summary,
             "items": items,
+        }
+
+    @staticmethod
+    def _auto_resolution(
+        reviewer_entries: list[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """The decision all reviewers share, or None when they disagree.
+
+        A lone reviewer has nobody to disagree with, so their decision stands.
+        """
+        first = reviewer_entries[0]
+        if any(
+            other["status"] != first["status"]
+            or other["criteria_string"] != first["criteria_string"]
+            for other in reviewer_entries[1:]
+        ):
+            return None
+        return {
+            "selected_reviewer": first["role"],
+            "status": first["status"],
+            "criteria_string": first["criteria_string"],
         }
 
     _NON_TASK_METADATA_BLOCK_PREFIX = "Non-task metadata changed"
@@ -980,17 +1000,10 @@ class ManagedReviewService:
                 summary["pending_count"] += 1
                 continue
 
-            first, second = reviewer_entries[0], reviewer_entries[1]
-            if (
-                first["status"] == second["status"]
-                and first["criteria_string"] == second["criteria_string"]
-            ):
+            auto_resolution = self._auto_resolution(reviewer_entries)
+            if auto_resolution is not None:
                 item["status"] = "auto"
-                item["auto_resolution"] = {
-                    "selected_reviewer": first["role"],
-                    "status": first["status"],
-                    "criteria_string": first["criteria_string"],
-                }
+                item["auto_resolution"] = auto_resolution
                 summary["auto_resolved_count"] += 1
             else:
                 item["status"] = "conflict"
@@ -1279,6 +1292,9 @@ class ManagedReviewService:
         writer.writeheader()
         for row in audit_entry["records"]:
             reviewers = {reviewer["role"]: reviewer for reviewer in row["reviewers"]}
+            # A task reviewed alone has no reviewer B: leave those columns empty.
+            no_reviewer = {"github_login": "", "status": "", "criteria_string": ""}
+            reviewer_b = reviewers.get("reviewer_b", no_reviewer)
             writer.writerow(
                 {
                     "task_id": audit_entry["task_id"],
@@ -1296,11 +1312,9 @@ class ManagedReviewService:
                     "reviewer_a_criteria_string": reviewers["reviewer_a"][
                         "criteria_string"
                     ],
-                    "reviewer_b_login": reviewers["reviewer_b"]["github_login"],
-                    "reviewer_b_status": reviewers["reviewer_b"]["status"],
-                    "reviewer_b_criteria_string": reviewers["reviewer_b"][
-                        "criteria_string"
-                    ],
+                    "reviewer_b_login": reviewer_b["github_login"],
+                    "reviewer_b_status": reviewer_b["status"],
+                    "reviewer_b_criteria_string": reviewer_b["criteria_string"],
                     "resolved_by": audit_entry["resolved_by"],
                     "resolved_at": audit_entry["resolved_at"],
                 }
