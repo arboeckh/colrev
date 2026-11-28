@@ -23,7 +23,8 @@ import HelpSection from '@/components/layout/HelpSection.vue';
       <HelpSection :icon="Rocket" title="Launch phase">
         On the Launch tab, resolve any readiness blockers shown on the page (for
         example unsaved changes or missing collaborators), pick two different
-        reviewers, and click
+        reviewers (or switch to <span class="text-ink-800 font-medium">Alone</span>
+        to review every record yourself), and click
         <span class="text-ink-800 font-medium">Launch Prescreen Task</span>.
         CoLRev sets up a separate screening queue for each reviewer and may fetch
         missing abstracts before screening begins.
@@ -43,7 +44,7 @@ import HelpSection from '@/components/layout/HelpSection.vue';
       </HelpSection>
 
       <HelpSection :icon="GitMerge" title="Reconcile phase">
-        Once both reviewers finish, open the Reconcile tab. Click
+        Once both reviewers finish (or you do, when reviewing alone), open the Reconcile tab. Click
         <span class="text-ink-800 font-medium">Start Reconciliation</span> to walk
         through agreements and conflicts. CoLRev auto-resolves matching decisions
         and asks you to decide on disagreements. After reconciliation is applied,

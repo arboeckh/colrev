@@ -447,7 +447,7 @@ onUnmounted(() => {
       <div class="space-y-1">
         <h3 class="text-lg font-medium">Waiting on reviewers</h3>
         <p class="text-sm text-muted-foreground">
-          Both reviewers must finish all records before reconciliation can begin.
+          {{ preview?.task.reviewers.length === 1 ? 'You' : 'Both reviewers' }} must finish all records before reconciliation can begin.
           {{ pendingItems.length }} record{{ pendingItems.length === 1 ? '' : 's' }} still pending.
         </p>
       </div>
@@ -468,7 +468,7 @@ onUnmounted(() => {
       <div class="space-y-1">
         <h3 class="text-lg font-medium">No conflicts to resolve</h3>
         <p class="text-sm text-muted-foreground">
-          Both reviewers agreed on every record. Apply reconciliation to finalize
+          {{ preview.task.reviewers.length === 1 ? 'Every record has your decision.' : 'Both reviewers agreed on every record.' }} Apply reconciliation to finalize
           {{ preview.summary.auto_resolved_count }} auto-resolved decision{{ preview.summary.auto_resolved_count === 1 ? '' : 's' }}.
         </p>
       </div>
