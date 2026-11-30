@@ -20,17 +20,11 @@ from colrev.ui_jsonrpc.errors import MethodNotFoundError
 #   The engine allows the working tree to have only data/records.bib dirty,
 #   mirroring its prep_man precedent — a review session accumulates staged
 #   decisions between commits.
-# - "staged_records": a batch operation that runs on records staged (but not
-#   yet committed) by the app's own per-record endpoints — pdf_prep after
-#   ``upload_pdf``. The same rule as "manual_decision" (only data/records.bib
-#   may differ from HEAD, and only staged), applied in the JSON-RPC layer by
-#   ``BaseHandler.op`` because the engine's relaxation covers prescreen/screen
-#   only. The operation's own commit then includes the staged records.
 # A "skip" value is deliberately not offered: it would recreate the blanket
 # bypass this field replaced (interactive_mode), and no registered method
 # needs it. A method that ever does must instead add a narrow, documented
 # relaxation to the engine (see colrev/PATCHES.md).
-PreconditionPolicy = Literal["enforce", "manual_decision", "staged_records"]
+PreconditionPolicy = Literal["enforce", "manual_decision"]
 
 
 @dataclass(frozen=True)

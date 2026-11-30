@@ -48,9 +48,7 @@ def rpc_method(
         precondition: Engine precondition policy (see
             :data:`~colrev.ui_jsonrpc.framework.registry.PreconditionPolicy`).
             "manual_decision" is reserved for per-record prescreen/screen
-            decision endpoints; "staged_records" for a batch operation that
-            follows the app's own staging endpoints (pdf_prep after
-            upload_pdf); everything else keeps the default "enforce".
+            decision endpoints; everything else keeps the default "enforce".
         git_only: The dispatcher builds no ReviewManager for this method (see
             :attr:`~colrev.ui_jsonrpc.framework.registry.MethodSpec.git_only`):
             only the project path is validated, and the handler works on the

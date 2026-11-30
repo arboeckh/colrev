@@ -51,9 +51,6 @@ class PDFPrepHandler(BaseHandler):
         response=PDFPrepResponse,
         operation_type=OperationsType.pdf_prep,
         writes=True,
-        # upload_pdf stages records.bib without committing, and the PDFs page
-        # offers "Prepare PDFs" right after uploads.
-        precondition="staged_records",
     )
     def pdf_prep(self, req: PDFPrepRequest) -> PDFPrepResponse:
         assert self.review_manager is not None
