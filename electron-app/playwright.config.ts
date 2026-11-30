@@ -38,5 +38,14 @@ export default defineConfig({
       name: 'smoke',
       testMatch: /smoke\/.*\.spec\.ts$/,
     },
+    {
+      // The agentixxx preview, driven in a browser (Linux: scripts/agentixxx/hunt.sh).
+      name: 'preview',
+      testMatch: /preview\/.*\.spec\.ts$/,
+      timeout: 240_000,
+      retries: 0,
+      // No video: Playwright's ffmpeg is not on the machines, which have Google's Chrome only.
+      use: { channel: 'chrome', viewport: { width: 1440, height: 900 }, video: 'off' },
+    },
   ],
 });

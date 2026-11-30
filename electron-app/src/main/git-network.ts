@@ -52,6 +52,8 @@ export const NO_PROMPT_ENV: Record<string, string> = {
   GCM_INTERACTIVE: 'never',
 };
 
+export const GITHUB_AUTH_KEY = 'http.https://github.com/.extraheader';
+
 /**
  * Returns `git -c` args that authenticate HTTPS requests via an
  * `Authorization: Basic` header. The header lives only on the command line
@@ -62,7 +64,9 @@ export const NO_PROMPT_ENV: Record<string, string> = {
 export function gitAuthArgs(token: string | null): string[] {
   if (!token) return [];
   const auth = Buffer.from(`x-access-token:${token}`).toString('base64');
-  return ['-c', `http.extraheader=Authorization: Basic ${auth}`];
+  // Scoped: git sends the header to github.com over HTTPS and to no other host,
+  // whatever the remote's URL is and wherever the server redirects.
+  return ['-c', `${GITHUB_AUTH_KEY}=Authorization: Basic ${auth}`];
 }
 
 /** `git -c` args every network command gets, before the subcommand. */

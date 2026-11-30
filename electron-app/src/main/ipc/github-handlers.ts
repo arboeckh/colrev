@@ -120,6 +120,15 @@ export function createGitHubHandlers(deps: GitHubHandlerDeps): IpcHandlerSpec[] 
       const login = deps.getActiveLogin();
       if (!login) return { success: false, error: 'No active account' };
 
+      // The clone is made with the account's token: GitHub repositories only,
+      // into a directory of the account's own.
+      if (!gh.parseOwnerRepo(params.cloneUrl)) {
+        return { success: false, error: 'Not a GitHub URL' };
+      }
+      if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(params.projectId)) {
+        return { success: false, error: 'Not a valid project name' };
+      }
+
       const accountRoot = deps.projectsRootForAccount(login);
       if (!fs.existsSync(accountRoot)) {
         fs.mkdirSync(accountRoot, { recursive: true });

@@ -1,8 +1,9 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import type { IpcHandler } from './ipc/registry';
+import type { BridgeGuard } from './bridge-guard';
 
 /**
  * The web bridge: the renderer's IPC over HTTP, so the app can be used from a
@@ -27,7 +28,8 @@ import type { IpcHandler } from './ipc/registry';
  * It listens on localhost only: whatever exposes the preview is in front of it.
  * That may be anyone with the preview's link, so the channels in
  * `MAIN_PROCESS_ONLY` are never registered here: the GitHub token stays on
- * this machine, and the renderer has no use for it.
+ * this machine, and the renderer has no use for it. Each browser is a viewer,
+ * known by a cookie (`GET /hello` sets it); what a viewer may ask is `BridgeGuard`'s.
  */
 
 export interface WebBridgeOptions {
@@ -35,6 +37,8 @@ export interface WebBridgeOptions {
   host?: string;
   /** Resolve a project-relative PDF path, or null when it is out of bounds. */
   resolvePdf: (projectId: string, relativePath: string) => string | null;
+  /** Decides what a viewer may ask. */
+  guard: Pick<BridgeGuard, 'check' | 'begin' | 'audience'>;
   /** Where uploads land and saves are written. Created on demand. */
   transferDir: string;
 }
@@ -44,6 +48,7 @@ const MAIN_PROCESS_ONLY = new Set(['auth:get-token']);
 
 const MAX_UPLOAD_BYTES = 2 * 1024 ** 3;
 const HEARTBEAT_MS = 15_000;
+const VIEWER_COOKIE = 'colrev_viewer';
 
 const CONTENT_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
@@ -59,7 +64,8 @@ const BRIDGE_EVENT = { sender: null } as unknown as Electron.IpcMainInvokeEvent;
 
 export class WebBridge {
   private readonly handlers = new Map<string, IpcHandler>();
-  private readonly clients = new Set<http.ServerResponse>();
+  /** The event streams, with the viewer each is for. */
+  private readonly clients = new Map<http.ServerResponse, string>();
   private server: http.Server | null = null;
   private heartbeat: NodeJS.Timeout | null = null;
 
@@ -79,7 +85,10 @@ export class WebBridge {
       console.warn(`[web-bridge] could not serialize "${channel}":`, err);
       return;
     }
-    for (const res of this.clients) res.write(payload);
+    const audience = this.options.guard.audience(channel);
+    for (const [res, viewer] of this.clients) {
+      if (audience === null || audience === viewer) res.write(payload);
+    }
   }
 
   listen(): Promise<number> {
@@ -92,7 +101,7 @@ export class WebBridge {
     });
     this.server = server;
     this.heartbeat = setInterval(() => {
-      for (const res of this.clients) res.write(': ping\n\n');
+      for (const res of this.clients.keys()) res.write(': ping\n\n');
     }, HEARTBEAT_MS);
     return new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -105,7 +114,7 @@ export class WebBridge {
 
   close(): Promise<void> {
     if (this.heartbeat) clearInterval(this.heartbeat);
-    for (const res of this.clients) res.end();
+    for (const res of this.clients.keys()) res.end();
     this.clients.clear();
     const server = this.server;
     this.server = null;
@@ -116,8 +125,17 @@ export class WebBridge {
     const url = new URL(req.url ?? '/', 'http://bridge');
     const route = url.pathname.replace(/^\/__bridge/, '');
 
-    if (req.method === 'POST' && route === '/invoke') return this.invoke(req, res);
-    if (req.method === 'GET' && route === '/events') return this.events(req, res);
+    // Another site's page must not act in a viewer's name. (Browsers always say.)
+    const site = req.headers['sec-fetch-site'];
+    if (site === 'cross-site' || site === 'same-site') {
+      sendJson(res, 403, { error: 'Only the preview itself may ask' });
+      return;
+    }
+    const viewer = viewerOf(req) ?? setViewer(req, res);
+
+    if (req.method === 'GET' && route === '/hello') return sendJson(res, 200, {});
+    if (req.method === 'POST' && route === '/invoke') return this.invoke(req, res, viewer);
+    if (req.method === 'GET' && route === '/events') return this.events(req, res, viewer);
     if (req.method === 'GET' && route.startsWith('/pdf/')) return this.pdf(route, res);
     if (req.method === 'POST' && route === '/upload') return this.upload(req, url, res);
     if (req.method === 'POST' && route === '/save-path') return this.savePath(req, res);
@@ -125,7 +143,11 @@ export class WebBridge {
     sendJson(res, 404, { error: 'Not found' });
   }
 
-  private async invoke(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  private async invoke(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    viewer: string,
+  ): Promise<void> {
     const body = JSON.parse((await readBody(req, 64 * 1024 ** 2)).toString('utf-8')) as {
       channel?: unknown;
       args?: unknown;
@@ -141,6 +163,8 @@ export class WebBridge {
       return;
     }
     try {
+      this.options.guard.check(viewer, channel, args);
+      this.options.guard.begin(viewer, channel);
       const value = await handler(BRIDGE_EVENT, ...args);
       // An undefined value drops out of the JSON and arrives as undefined, as over IPC.
       sendJson(res, 200, { ok: true, value });
@@ -154,7 +178,7 @@ export class WebBridge {
     }
   }
 
-  private events(req: http.IncomingMessage, res: http.ServerResponse): void {
+  private events(req: http.IncomingMessage, res: http.ServerResponse, viewer: string): void {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -163,7 +187,7 @@ export class WebBridge {
       'X-Accel-Buffering': 'no',
     });
     res.write(': connected\n\n');
-    this.clients.add(res);
+    this.clients.set(res, viewer);
     req.on('close', () => this.clients.delete(res));
   }
 
@@ -235,6 +259,23 @@ export class WebBridge {
     const base = path.basename(name).replace(/[\\/:*?"<>|\0]/g, '_') || 'file';
     return path.join(dir, base);
   }
+}
+
+/** The viewer a request comes from, by its cookie; null for one that has none yet. */
+function viewerOf(req: http.IncomingMessage): string | null {
+  const match = (req.headers.cookie ?? '').match(/(?:^|;\s*)colrev_viewer=([0-9a-f]{64})(?:;|$)/);
+  return match ? match[1] : null;
+}
+
+/** Makes the browser a viewer. The page's scripts cannot read the id. */
+function setViewer(req: http.IncomingMessage, res: http.ServerResponse): string {
+  const viewer = randomBytes(32).toString('hex');
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${VIEWER_COOKIE}=${viewer}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure}`,
+  );
+  return viewer;
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {

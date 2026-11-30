@@ -29,9 +29,18 @@ talks to real GitHub, as the desktop app does: the viewer signs in on the login 
 GitHub's device flow, and cloning, pushing, releases and invitations act on that real account.
 Renderer changes hot-reload; a change to the main process or the preload restarts the app. A
 new preload API needs its twin in `lib/web-bridge.ts`, or it is missing in previews. The
-bridge never serves the GitHub token (`MAIN_PROCESS_ONLY` in `web-bridge.ts`). For checks of
-your own, use the e2e suite and its fake GitHub (`COLREV_FAKE_GITHUB_REGISTRY`), not the
-preview: it would need a person's GitHub sign-in.
+bridge never serves the GitHub token (`MAIN_PROCESS_ONLY` in `web-bridge.ts`).
+
+Anyone with a preview's link can call the bridge. `bridge-guard.ts` says what they may ask: a
+handler or RPC parameter that takes a path, a remote or a ref, or a channel that acts as the
+GitHub account, needs its rule there. Only the browser that signed in acts as the account.
+
+For checks of your own, use the e2e suite and its fake GitHub (`COLREV_FAKE_GITHUB_REGISTRY`),
+or the preview suite, `bash scripts/agentixxx/hunt.sh` (about four minutes): it starts
+`preview.sh` as a fresh machine has it, behind a stand-in for the gateway and Cloudflare, and
+drives it in Chrome. Run it after a change to the bridge, the preview's scripts or the main
+process. Its `knownBug` calls are bugs not fixed yet; fixing one fails its test until the call
+becomes an expectation.
 
 ## Never
 
