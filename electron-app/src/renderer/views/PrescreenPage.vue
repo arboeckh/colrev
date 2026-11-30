@@ -51,8 +51,14 @@ interface EnrichedRecord extends PrescreenQueueRecord {
 
 const props = withDefaults(defineProps<{
   embedded?: boolean;
+  /** The round is reviewed alone: no reconciliation, finishing applies the decisions. */
+  solo?: boolean;
+  /** A solo finish is under way (`useSoloReviewFinish`). */
+  finishing?: boolean;
 }>(), {
   embedded: false,
+  solo: false,
+  finishing: false,
 });
 
 const emit = defineEmits<{
@@ -74,6 +80,11 @@ const isSavingToRemote = ref(false);
 const isPageReady = ref(false);
 const hasUnsavedWork = computed(() => isPageReady.value && (git.ahead > 0 || pending.hasPending));
 const { canNavigateToReconcile } = useReconcileGate({ ready: isPageReady });
+// Alone, the end of the queue is the end of the round: one click applies the
+// decisions to dev. Saving and sharing first is part of it, not a gate.
+const showFinishCta = computed(
+  () => props.embedded && props.solo && isPageReady.value && managedReview.activePrescreenTask != null,
+);
 
 async function saveToRemote() {
   if (isSavingToRemote.value) return;
@@ -884,7 +895,7 @@ onUnmounted(() => {
       </div>
 
       <p
-        v-if="git.hasRemote && hasUnsavedWork"
+        v-if="git.hasRemote && hasUnsavedWork && !showFinishCta"
         class="text-xs text-amber-500 mt-5"
         data-testid="prescreen-unsaved-hint"
       >
@@ -894,7 +905,19 @@ onUnmounted(() => {
 
       <div class="flex flex-col items-center gap-3 mt-6">
         <Button
-          v-if="embedded && canNavigateToReconcile"
+          v-if="showFinishCta"
+          size="lg"
+          class="min-w-56"
+          :disabled="finishing || isReadOnly"
+          data-testid="prescreen-finish-solo-btn"
+          @click="emit('navigateReconcile')"
+        >
+          <Loader2 v-if="finishing" class="h-4 w-4 mr-1.5 animate-spin" />
+          {{ finishing ? 'Applying your decisions…' : 'Finish prescreen' }}
+          <ArrowRight v-if="!finishing" class="h-4 w-4 ml-1.5" />
+        </Button>
+        <Button
+          v-else-if="embedded && !solo && canNavigateToReconcile"
           size="lg"
           class="min-w-56"
           data-testid="prescreen-continue-reconcile-btn"
@@ -905,7 +928,7 @@ onUnmounted(() => {
         </Button>
         <div class="flex items-center gap-3">
           <Button
-            v-if="git.hasRemote && hasUnsavedWork"
+            v-if="git.hasRemote && hasUnsavedWork && !showFinishCta"
             size="sm"
             :disabled="isSavingToRemote"
             data-testid="prescreen-save-to-remote"
@@ -917,7 +940,7 @@ onUnmounted(() => {
             variant="outline"
             size="sm"
             data-testid="prescreen-edit-decisions-btn"
-            :disabled="isReadOnly"
+            :disabled="isReadOnly || finishing"
             @click="enterEditMode"
           >
             <Pencil class="h-4 w-4 mr-1.5" />

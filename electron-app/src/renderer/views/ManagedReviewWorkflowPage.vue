@@ -9,6 +9,7 @@ import StepPageShell from '@/components/layout/StepPageShell.vue';
 import PrescreenPageHelp from '@/views/PrescreenPageHelp.vue';
 import ScreenPageHelp from '@/views/ScreenPageHelp.vue';
 import { useReconcileGate } from '@/composables/useReconcileGate';
+import { isSoloTask, useSoloReviewFinish } from '@/composables/useSoloReviewFinish';
 import { useManagedReviewStore } from '@/stores/managedReview';
 import { useGitStore } from '@/stores/git';
 import { ensureWorkingBranch, shareUnpublishedReviews } from '@/composables/useManagedTaskAccess';
@@ -34,6 +35,7 @@ const projects = useProjectsStore();
 const backend = useBackendStore();
 const notifications = useNotificationsStore();
 const { canNavigateToReconcile } = useReconcileGate();
+const { isFinishing, finishSoloReview } = useSoloReviewFinish();
 
 const kind = computed<'prescreen' | 'screen'>(() =>
   route.meta.managedReviewKind === 'screen' ? 'screen' : 'prescreen',
@@ -59,14 +61,11 @@ const completedTask = computed(() =>
     : managedReview.latestCompletedScreenTask,
 );
 
-const currentPhase = computed<Phase>(() => userOverridePhase.value ?? 'launch');
-
-// Stepper phase definitions
-const phases: { id: Phase; label: string }[] = [
-  { id: 'launch', label: 'Launch' },
-  { id: 'review', label: 'Review' },
-  { id: 'reconcile', label: 'Reconcile' },
-];
+const currentPhase = computed<Phase>(() => {
+  const phase = userOverridePhase.value ?? 'launch';
+  // A solo round has no Reconcile phase to be on.
+  return phase === 'reconcile' && isSolo.value ? 'launch' : phase;
+});
 
 const eligibleCount = computed(() => projects.payloadSteps?.[kind.value]?.pending_records ?? null);
 
@@ -80,6 +79,26 @@ const roundComplete = computed(() =>
     eligibleCount: eligibleCount.value ?? 1,
   }),
 );
+
+// What the launch form is set to, while no task is in flight.
+const launchMode = ref<'pair' | 'alone'>('pair');
+
+// One reviewer working alone has nobody to reconcile with: their round is
+// Launch → Review, and finishing the review applies their decisions to dev
+// (`finishSoloReview`). The round in view decides: the task in flight, else
+// the finished round on show, else the round the launch form would start.
+const isSolo = computed(() => {
+  if (activeTask.value) return isSoloTask(activeTask.value);
+  if (roundComplete.value) return isSoloTask(completedTask.value);
+  return launchMode.value === 'alone';
+});
+
+// Stepper phase definitions
+const phases = computed<{ id: Phase; label: string }[]>(() => [
+  { id: 'launch', label: 'Launch' },
+  { id: 'review', label: 'Review' },
+  ...(isSolo.value ? [] : [{ id: 'reconcile' as const, label: 'Reconcile' }]),
+]);
 
 // Data collection only — the phase derivation lives in the shared status
 // module (lib/stepStatus.ts). reviewer_progress reads the branch HEAD
@@ -158,10 +177,24 @@ function onTaskCreated() {
 }
 
 async function onNavigateReconcile() {
+  if (isSolo.value) {
+    await finishSolo();
+    return;
+  }
   if (!canNavigateToReconcile.value) return;
   if (!(await selectPhase('reconcile'))) return;
   await nextTick();
   await reconcilePanelRef.value?.tryAutoStart();
+}
+
+// Alone, "go to reconciliation" is "finish": the decisions are applied to dev
+// and the round is over, which the launch phase shows (the task, completed).
+async function finishSolo() {
+  const task = activeTask.value;
+  if (!task || !isSoloTask(task)) return;
+  if (await finishSoloReview(task)) {
+    userOverridePhase.value = 'launch';
+  }
 }
 
 // A pull / reset / merge replaced the working tree: reviewer task state comes
@@ -277,7 +310,9 @@ onMounted(async () => {
         v-if="currentPhase === 'launch'"
         ref="launchPanelRef"
         :kind="kind"
+        :finishing="isFinishing"
         @task-created="onTaskCreated"
+        @review-mode-change="launchMode = $event"
         @navigate-review="selectPhase('review')"
         @navigate-reconcile="onNavigateReconcile"
       />
@@ -285,11 +320,15 @@ onMounted(async () => {
         <PrescreenPage
           v-if="kind === 'prescreen'"
           embedded
+          :solo="isSolo"
+          :finishing="isFinishing"
           @navigate-reconcile="onNavigateReconcile"
         />
         <ScreenPage
           v-else
           embedded
+          :solo="isSolo"
+          :finishing="isFinishing"
           @navigate-reconcile="onNavigateReconcile"
         />
       </template>
