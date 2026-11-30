@@ -402,3 +402,94 @@ describe('PdfsPage — save before an operation', () => {
     expect(button.attributes('disabled')).toBeUndefined();
   });
 });
+
+// -- a clone that has the records but not the (gitignored) PDFs --------------
+
+describe('PdfsPage — PDFs a colleague has not shared yet', () => {
+  let ctx: RendererTestContext;
+
+  beforeEach(() => {
+    ctx = setupRendererTest();
+    ctx.mock.rpc
+      .on('get_settings', settingsResponse())
+      .on('list_managed_review_tasks', (params) => tasksResponse(params.kind));
+  });
+
+  async function mountPage(onDisk: Record<string, boolean>, branch = 'dev') {
+    const ids = Object.keys(onDisk);
+    const status = makeProjectStatus({
+      total_records: ids.length,
+      steps: PIPELINE_OPERATIONS.map((op) =>
+        makeStatusStep(op, {
+          state_counts: op === 'pdf_prep' ? { pdf_imported: ids.length } : {},
+        }),
+      ),
+    });
+    const response = recordsResponse(ids);
+    ctx.mock.rpc.on('get_status', statusResponse(status)).on('get_records', {
+      ...response,
+      records: response.records.map((r) => ({
+        ...r,
+        colrev_status: 'pdf_imported',
+        file: `data/pdfs/${r.ID}.pdf`,
+        file_on_disk: onDisk[r.ID],
+      })),
+    } as never);
+    ctx.openProject();
+    useProjectsStore().currentProject!.status = status;
+    ctx.setGitState({ branch });
+    const wrapper = mount(PdfsPage);
+    await flushPromises();
+    return wrapper;
+  }
+
+  const notice = '[data-testid="pdfs-prepare-missing"]';
+  const prepare = '[data-testid="pdfs-prepare-btn"]';
+
+  it('asks for a colleague’s PDFs instead of offering to prepare none', async () => {
+    const wrapper = await mountPage({ A: false, B: false });
+
+    const text = wrapper.get(notice).text();
+    expect(text).toContain("2 PDFs aren't on this computer");
+    expect(text).toContain('Export PDFs');
+    expect(wrapper.find(`${notice} [data-testid="pdf-share-import"]`).exists()).toBe(true);
+    expect(wrapper.find(prepare).exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('ready to prepare.');
+    expect(wrapper.text()).toContain('2 missing');
+  });
+
+  it('lets a missing file be uploaded right there', async () => {
+    const wrapper = await mountPage({ A: false, B: false });
+    ctx.mock.rpc.on('restore_pdf_file', { success: true } as never);
+
+    await wrapper.get('[data-testid="pdf-upload-missing-btn-A"]').trigger('click');
+    await choosePickedFile(wrapper);
+    await vi.waitFor(() => expect(ctx.mock.rpc.countOf('restore_pdf_file')).toBe(1));
+
+    expect(ctx.mock.rpc.callsTo('restore_pdf_file')[0].params).toMatchObject({ record_id: 'A' });
+    expect(ctx.mock.rpc.countOf('upload_pdf')).toBe(0);
+  });
+
+  it('prepares the ones that are here and still names the missing one', async () => {
+    const wrapper = await mountPage({ A: true, B: false });
+
+    expect(wrapper.text()).toContain('1 PDF is ready to prepare.');
+    expect(wrapper.find(prepare).exists()).toBe(true);
+    expect(wrapper.get(notice).text()).toContain("1 PDF isn't on this computer");
+  });
+
+  it('says nothing when every PDF is here', async () => {
+    const wrapper = await mountPage({ A: true, B: true });
+
+    expect(wrapper.find(notice).exists()).toBe(false);
+    expect(wrapper.find(prepare).exists()).toBe(true);
+  });
+
+  it('explains, without import or upload, on a read-only branch', async () => {
+    const wrapper = await mountPage({ A: false }, 'main');
+
+    expect(wrapper.find(notice).exists()).toBe(true);
+    expect(wrapper.find(`${notice} [data-testid="pdf-share-import"]`).exists()).toBe(false);
+    expect(wrapper.find('[data-testid="pdf-upload-missing-btn-A"]').exists()).toBe(false);
+  });
+});
