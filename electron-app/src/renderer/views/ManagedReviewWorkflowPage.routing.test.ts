@@ -19,7 +19,7 @@ import AppRouterView from '@/components/layout/AppRouterView.vue';
 import ManagedReviewWorkflowPage from './ManagedReviewWorkflowPage.vue';
 
 vi.mock('@/components/layout/StepPageShell.vue', () => ({
-  default: { name: 'StepPageShell', template: '<div><slot /></div>' },
+  default: { name: 'StepPageShell', template: '<div><slot name="header" /><slot /></div>' },
 }));
 
 const { panelMounts } = vi.hoisted(() => ({ panelMounts: [] as string[] }));
