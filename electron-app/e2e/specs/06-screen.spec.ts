@@ -101,15 +101,18 @@ const test = baseTest.extend({
     // pdf_imported records can't transition via the UI. Slice 8 tests the
     // screen UI only — flip the upstream states directly so the screen queue
     // is non-empty. Drives bob's clone too via syncDevAcrossClones.
-    const flipped = simulateBibTransition(
+    // PDF preparation no longer needs Docker, so the PDFs stage may already
+    // have prepared them; only a queue with nothing to screen is an error.
+    simulateBibTransition(
       ws,
       ['pdf_imported', 'pdf_needs_manual_preparation'],
       'pdf_prepared',
     );
-    if (flipped === 0) {
-      throw new Error(
-        'No pdf_imported/pdf_needs_manual_preparation records to simulate-prep',
-      );
+    const aliceBib = path.join(
+      ws.userDataDir, 'projects', ALICE.login, DEFAULT_PROJECT_ID, 'data', 'records.bib',
+    );
+    if (!parseRecordsBib(aliceBib).some((r) => r.status === 'pdf_prepared')) {
+      throw new Error('No pdf_prepared records for the screen queue');
     }
 
     // Slice 7 already sets alice as activeLogin in auth.json before the
