@@ -96,9 +96,12 @@ export const test = base.extend<TestWorkspaceFixtures>({
     if (target.mode === 'dev') {
       const homeDir = process.env.HOME || process.env.USERPROFILE || '';
       const condaEnvPath = `${homeDir}/miniforge3/envs/colrev`;
-      env.PATH = `${condaEnvPath}/bin${path.delimiter}${process.env.PATH}`;
-      env.CONDA_PREFIX = condaEnvPath;
-      env.PYTHONHOME = condaEnvPath;
+      // Without it, the python on PATH (an agentixxx machine's venv).
+      if (fs.existsSync(condaEnvPath)) {
+        env.PATH = `${condaEnvPath}/bin${path.delimiter}${process.env.PATH}`;
+        env.CONDA_PREFIX = condaEnvPath;
+        env.PYTHONHOME = condaEnvPath;
+      }
     }
 
     const electronApp = await electron.launch({

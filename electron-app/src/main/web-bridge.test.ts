@@ -20,6 +20,7 @@ beforeEach(async () => {
     port: 0,
     transferDir: path.join(dir, 'transfer'),
     guard,
+    waitMs: 50,
     resolvePdf: (projectId, relativePath) => {
       const root = path.join(dir, 'projects', projectId);
       const resolved = path.resolve(root, relativePath);
@@ -105,6 +106,49 @@ describe('WebBridge viewers', () => {
       body: JSON.stringify({ channel: 'thing', args: [] }),
     });
     expect(res.status).toBe(403);
+  });
+});
+
+describe('WebBridge long and large calls', () => {
+  const cookie = `colrev_viewer=${'a'.repeat(64)}`;
+  const as = (who: string) => ({ headers: { cookie: who } });
+  const post = (body: unknown, who = cookie) =>
+    fetch(`${base}/invoke`, { method: 'POST', body: JSON.stringify(body), ...as(who) });
+
+  it('answers pending before a proxy gives up, then the result, to that viewer alone', async () => {
+    let finish!: (value: string) => void;
+    bridge.register('slow', () => new Promise((resolve) => (finish = resolve)));
+    const { pending } = (await (await post({ channel: 'slow', args: [] })).json()) as { pending: string };
+    const result = (who = cookie) => fetch(`${base}/result?id=${pending}`, as(who));
+    expect(await (await result()).json()).toEqual({ pending });
+    expect((await result(`colrev_viewer=${'b'.repeat(64)}`)).status).toBe(404);
+    finish('done');
+    expect(await (await result()).json()).toEqual({ ok: true, value: 'done' });
+    // Kept: the answer may not have reached the page.
+    expect(await (await result()).json()).toEqual({ ok: true, value: 'done' });
+  });
+
+  it('takes a call uploaded in pieces, in order, from the viewer who uploaded it', async () => {
+    bridge.register('echo', async (_event, value) => value);
+    const send = async (query: string, body: string, who = cookie) =>
+      fetch(`${base}/upload?${query}`, { method: 'POST', body, ...as(who) });
+    const text = JSON.stringify({ channel: 'echo', args: ['xyz'] });
+    const { id, filePath } = (await (await send('name=c', text.slice(0, 5))).json()) as Record<string, string>;
+    expect((await send(`id=${id}&offset=9`, 'x')).status).toBe(409);
+    const other = `colrev_viewer=${'b'.repeat(64)}`;
+    expect((await send(`id=${id}&offset=5`, 'x', other)).status).toBe(404);
+    expect((await send(`id=${id}&offset=5`, text.slice(5))).status).toBe(200);
+    expect((await post({ upload: id }, other)).status).toBe(404);
+    expect(await (await post({ upload: id })).json()).toEqual({ ok: true, value: 'xyz' });
+    expect(fs.existsSync(filePath)).toBe(false);
+    expect((await post({ upload: id })).status).toBe(404);
+  });
+
+  it('refuses what makes no sense as the caller’s mistake', async () => {
+    const invokeWith = (body: string) => fetch(`${base}/invoke`, { method: 'POST', body });
+    expect((await invokeWith('{')).status).toBe(400);
+    expect((await invokeWith('null')).status).toBe(400);
+    expect((await fetch(`${base}/pdf/p/%E0%A4%A`)).status).toBe(400);
   });
 });
 

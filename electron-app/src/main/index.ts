@@ -7,7 +7,7 @@ import { BackendSession } from './backend-session';
 import { ConnectorKeyStore } from './connector-keys';
 import { acquireSingleInstance } from './single-instance';
 import { disableGitSymlinks, setupGitEnvironment } from './git-env';
-import { writeGitIdentity } from './git-identity';
+import { writeGitIdentity, type GitIdentitySource } from './git-identity';
 import { AuthManager } from './auth-manager';
 import { AccountScopedProjectPaths, resolveInsideRoot } from './account-scoped-project-paths';
 
@@ -266,8 +266,12 @@ function appInfo() {
 function setupIPC() {
   // Commits are made as the signed-in GitHub account (see git-identity.ts).
   const userDataDir = app.getPath('userData');
-  writeGitIdentity(userDataDir, authManager.getCachedSession()?.user ?? null);
-  authManager.setActiveUserCallback((user) => writeGitIdentity(userDataDir, user));
+  // The preview has no other identity to fall back on when nobody is signed in.
+  const nobody = webBridgePort ? { login: 'colrev-preview', name: null, email: null } : null;
+  const writeIdentity = (user: GitIdentitySource | null) =>
+    writeGitIdentity(userDataDir, user ?? nobody);
+  writeIdentity(authManager.getCachedSession()?.user ?? null);
+  authManager.setActiveUserCallback(writeIdentity);
 
   let activeLogin = authManager.getCachedSession()?.user.login ?? null;
   authManager.setAuthUpdateCallback((session) => {
@@ -287,7 +291,12 @@ function setupIPC() {
   registerHandlers(
     [
       ...createAppHandlers({
-        startBackend: () => session.start(),
+        startBackend: async () => {
+          const result = await session.start();
+          // Another browser on the bridge saw it stop: tell it to look again.
+          if (result.success && !result.message) webBridge?.broadcast('colrev:started');
+          return result;
+        },
         stopBackend: async () => {
           await session.stop();
           return { success: true };

@@ -9,6 +9,16 @@
 
 const BASE = '/__bridge';
 
+/** A request's largest body (Cloudflare takes 100 MB): more goes up in pieces. */
+const PIECE_BYTES = 16 * 1024 ** 2;
+const RECONNECT_MS = 1_000;
+/** The bridge sends something every 5 s. */
+const SILENCE_MS = 17_000;
+/** Longer than the bridge takes to answer, shorter than the proxy waits. */
+const REQUEST_MS = 90_000;
+/** How often a pending call's answer is asked for again when a request for it fails. */
+const RESULT_RETRIES = 5;
+
 type Listener = (...args: unknown[]) => void;
 
 /** True in a browser on the web bridge, false inside Electron. */
@@ -26,13 +36,37 @@ export function installWebBridge(): void {
     () => undefined,
     () => undefined,
   );
-  void ready.then(() => {
+  const emit = (channel: string, ...args: unknown[]) => {
+    for (const listener of listeners.get(channel) ?? []) listener(...args);
+  };
+
+  // Two things the browser does not see or recover from when the main process restarts:
+  // Vite's proxy leaves the stream open, silent; and a stream answered with an error, as
+  // until the bridge listens again, is given up for good. So open a new one ourselves.
+  let connectedBefore = false;
+  function connect(): void {
     const events = new EventSource(`${BASE}/events`);
-    events.onmessage = (message) => {
-      const { channel, args } = JSON.parse(message.data) as { channel: string; args: unknown[] };
-      for (const listener of listeners.get(channel) ?? []) listener(...args);
+    let heard = Date.now();
+    const watch = setInterval(() => {
+      if (events.readyState !== EventSource.CLOSED && Date.now() - heard < SILENCE_MS) return;
+      clearInterval(watch);
+      events.close();
+      connect();
+    }, RECONNECT_MS);
+    events.onopen = () => {
+      heard = Date.now();
+      // Whatever happened in between was missed.
+      if (connectedBefore) emit('bridge:resync', 'reconnected');
+      connectedBefore = true;
     };
-  });
+    events.onmessage = (message) => {
+      heard = Date.now();
+      const { channel, args } = JSON.parse(message.data) as { channel: string; args: unknown[] };
+      if (channel === 'colrev:started') emit('bridge:resync', 'started');
+      else emit(channel, ...args);
+    };
+  }
+  void ready.then(connect);
 
   const on =
     (channel: string) =>
@@ -48,19 +82,61 @@ export function installWebBridge(): void {
     // omitted optional parameter stays omitted.
     while (args.length && args[args.length - 1] === undefined) args.pop();
     await ready;
+    const call = new Blob([JSON.stringify({ channel, args })]);
     const response = await fetch(`${BASE}/invoke`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel, args }),
+      body:
+        call.size > PIECE_BYTES ? JSON.stringify({ upload: (await upload(call, 'call.json')).id }) : call,
+      signal: AbortSignal.timeout(REQUEST_MS),
     });
     if (!response.ok) {
       throw new Error(`Error invoking remote method '${channel}': HTTP ${response.status}`);
     }
-    const body = (await response.json()) as
-      | { ok: true; value?: unknown }
-      | { ok: false; error: { message: string } };
+    let body = (await response.json()) as Answer | { pending: string };
+    while ('pending' in body) body = await result(channel, body.pending);
     if (!body.ok) throw new Error(body.error.message);
     return body.value;
+  }
+
+  type Answer = { ok: true; value?: unknown } | { ok: false; error: { message: string } };
+
+  async function result(channel: string, id: string): Promise<Answer | { pending: string }> {
+    for (let tries = 0; ; tries++) {
+      const response = await fetch(`${BASE}/result?id=${id}`, {
+        signal: AbortSignal.timeout(REQUEST_MS),
+      }).catch(() => null);
+      if (response?.ok) return (await response.json()) as Answer | { pending: string };
+      if (response?.status === 404) {
+        throw new Error(
+          `The app restarted while '${channel}' was running. Check whether it finished before trying again.`,
+        );
+      }
+      if (tries === RESULT_RETRIES) {
+        throw new Error(`Lost the connection while '${channel}' was running. It may still finish.`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
+    }
+  }
+
+  async function upload(content: Blob, name: string): Promise<{ id: string; filePath: string }> {
+    let sent = { id: '', filePath: '' };
+    let offset = 0;
+    do {
+      const query = sent.id
+        ? `id=${sent.id}&offset=${offset}`
+        : `name=${encodeURIComponent(name)}`;
+      const piece = content.slice(offset, offset + PIECE_BYTES);
+      const response = await fetch(`${BASE}/upload?${query}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: piece,
+      });
+      if (!response.ok) throw new Error(`Upload failed: HTTP ${response.status}`);
+      sent = (await response.json()) as { id: string; filePath: string };
+      offset += piece.size;
+    } while (offset < content.size);
+    return sent;
   }
 
   const call =
@@ -127,14 +203,12 @@ export function installWebBridge(): void {
     async openDialog(options: { filters?: Filters }) {
       const file = await pickFile(options.filters);
       if (!file) return { success: false, canceled: true };
-      const response = await fetch(`${BASE}/upload?name=${encodeURIComponent(file.name)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: file,
-      });
-      if (!response.ok) return { success: false, error: `Upload failed: HTTP ${response.status}` };
-      const { filePath } = (await response.json()) as { filePath: string };
-      return { success: true, filePath };
+      try {
+        await ready;
+        return { success: true, filePath: (await upload(file, file.name)).filePath };
+      } catch (err) {
+        return { success: false, error: err instanceof Error ? err.message : 'Upload failed' };
+      }
     },
   };
 
@@ -154,6 +228,7 @@ export function installWebBridge(): void {
     onLateResponse: on('colrev:late-response'),
     onRestartFailed: on('colrev:restart-failed'),
     onRpcQueue: on('colrev:rpc-queue'),
+    onResync: on('bridge:resync'),
   };
 
   w.fileOps = fileOps;

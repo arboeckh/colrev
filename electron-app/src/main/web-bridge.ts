@@ -16,11 +16,14 @@ import type { BridgeGuard } from './bridge-guard';
  *
  * - `POST /invoke` `{channel, args}`: runs the handler registered for the
  *   channel, as `ipcRenderer.invoke` would. Always 200 with
- *   `{ok: true, value}` or `{ok: false, error: {message}}`.
+ *   `{ok: true, value}` or `{ok: false, error: {message}}`, or, when that takes
+ *   longer than a proxy may wait (Cloudflare: 100 s), `{pending: <id>}`. A call
+ *   too large for one request (Cloudflare: 100 MB) is uploaded: `{upload: <id>}`.
+ * - `GET /result?id=`: a pending call's answer, or `{pending}` again.
  * - `GET /events`: server-sent events, one `{channel, args}` per
  *   `webContents.send` the main process makes.
  * - `GET /pdf/<projectId>/<path…>`: what the `colrev-pdf://` protocol serves.
- * - `POST /upload?name=<file name>` (raw body) and `POST /save-path`
+ * - `POST /upload?name=<file name>` (raw body; the next pieces with `?id=&offset=`) and `POST /save-path`
  *   `{defaultName}`: paths in the bridge's transfer directory, standing in for
  *   the native open and save dialogs; `GET /download?path=<path>` hands a file
  *   written there to the browser.
@@ -39,6 +42,8 @@ export interface WebBridgeOptions {
   resolvePdf: (projectId: string, relativePath: string) => string | null;
   /** Decides what a viewer may ask. */
   guard: Pick<BridgeGuard, 'check' | 'begin' | 'audience'>;
+  /** How long a request waits for a call before it answers `pending`. */
+  waitMs?: number;
   /** Where uploads land and saves are written. Created on demand. */
   transferDir: string;
 }
@@ -47,7 +52,14 @@ export interface WebBridgeOptions {
 const MAIN_PROCESS_ONLY = new Set(['auth:get-token']);
 
 const MAX_UPLOAD_BYTES = 2 * 1024 ** 3;
-const HEARTBEAT_MS = 15_000;
+const MAX_REQUEST_BYTES = 64 * 1024 ** 2;
+/** A call uploaded in pieces. (A string holds about 512 MB.) */
+const MAX_CALL_BYTES = 400 * 1024 ** 2;
+/** The page takes a stream that is silent for longer than a few of these for dead. */
+const HEARTBEAT_MS = 5_000;
+const WAIT_MS = 20_000;
+/** How long an answer is kept for a page that lost its connection. */
+const KEEP_ANSWER_MS = 5 * 60_000;
 const VIEWER_COOKIE = 'colrev_viewer';
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -62,10 +74,25 @@ const CONTENT_TYPES: Record<string, string> = {
 // read it, and there is no WebContents behind a browser.
 const BRIDGE_EVENT = { sender: null } as unknown as Electron.IpcMainInvokeEvent;
 
+type Answer = { ok: true; value: unknown } | { ok: false; error: { message: string } };
+
+/** A request that makes no sense: the caller's mistake, not the server's. */
+class BadRequest extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
+
 export class WebBridge {
   private readonly handlers = new Map<string, IpcHandler>();
   /** The event streams, with the viewer each is for. */
   private readonly clients = new Map<http.ServerResponse, string>();
+  /** Calls being run or just answered, with the viewer who made them. */
+  private readonly calls = new Map<string, { viewer: string; answer: Promise<Answer> }>();
+  private readonly uploads = new Map<string, { viewer: string; filePath: string; size: number }>();
   private server: http.Server | null = null;
   private heartbeat: NodeJS.Timeout | null = null;
 
@@ -92,16 +119,20 @@ export class WebBridge {
   }
 
   listen(): Promise<number> {
+    // What an earlier process was handed is nobody's any more.
+    fs.rmSync(this.options.transferDir, { recursive: true, force: true });
+    fs.mkdirSync(this.options.transferDir, { recursive: true });
     const server = http.createServer((req, res) => {
       this.route(req, res).catch((err) => {
-        console.error('[web-bridge] request failed:', err);
-        if (!res.headersSent) sendJson(res, 500, { error: String(err) });
+        const bad = err instanceof BadRequest ? err : null;
+        if (!bad) console.error('[web-bridge] request failed:', err);
+        if (!res.headersSent) sendJson(res, bad?.status ?? 500, { error: bad?.message ?? String(err) });
         else res.end();
       });
     });
     this.server = server;
     this.heartbeat = setInterval(() => {
-      for (const res of this.clients.keys()) res.write(': ping\n\n');
+      for (const res of this.clients.keys()) res.write('data: {"channel":"bridge:ping","args":[]}\n\n');
     }, HEARTBEAT_MS);
     return new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -136,8 +167,9 @@ export class WebBridge {
     if (req.method === 'GET' && route === '/hello') return sendJson(res, 200, {});
     if (req.method === 'POST' && route === '/invoke') return this.invoke(req, res, viewer);
     if (req.method === 'GET' && route === '/events') return this.events(req, res, viewer);
+    if (req.method === 'GET' && route === '/result') return this.result(url, res, viewer);
     if (req.method === 'GET' && route.startsWith('/pdf/')) return this.pdf(route, res);
-    if (req.method === 'POST' && route === '/upload') return this.upload(req, url, res);
+    if (req.method === 'POST' && route === '/upload') return this.upload(req, url, res, viewer);
     if (req.method === 'POST' && route === '/save-path') return this.savePath(req, res);
     if (req.method === 'GET' && route === '/download') return this.download(url, res);
     sendJson(res, 404, { error: 'Not found' });
@@ -148,33 +180,66 @@ export class WebBridge {
     res: http.ServerResponse,
     viewer: string,
   ): Promise<void> {
-    const body = JSON.parse((await readBody(req, 64 * 1024 ** 2)).toString('utf-8')) as {
-      channel?: unknown;
-      args?: unknown;
-    };
+    let body = await readJson(req, MAX_REQUEST_BYTES);
+    if (typeof body.upload === 'string') body = await this.uploadedCall(body.upload, viewer);
     const channel = typeof body.channel === 'string' ? body.channel : '';
     const args = Array.isArray(body.args) ? body.args : [];
+    const id = randomUUID();
+    const answer = this.run(viewer, channel, args);
+    this.calls.set(id, { viewer, answer });
+    if (await this.answered(res, id, answer)) this.calls.delete(id);
+    else void answer.then(() => setTimeout(() => this.calls.delete(id), KEEP_ANSWER_MS).unref());
+  }
+
+  /** The answer of a call that was still running when `/invoke` answered. */
+  private async result(url: URL, res: http.ServerResponse, viewer: string): Promise<void> {
+    const id = url.searchParams.get('id') ?? '';
+    const call = this.calls.get(id);
+    if (!call || call.viewer !== viewer) throw new BadRequest('No such call', 404);
+    await this.answered(res, id, call.answer);
+  }
+
+  /** Sends the call's answer, or `pending` when it takes too long; says which. */
+  private async answered(
+    res: http.ServerResponse,
+    id: string,
+    answer: Promise<Answer>,
+  ): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), this.options.waitMs ?? WAIT_MS);
+    });
+    const value = await Promise.race([answer, late]);
+    clearTimeout(timer);
+    sendJson(res, 200, value ?? { pending: id });
+    return value !== null;
+  }
+
+  private async run(viewer: string, channel: string, args: unknown[]): Promise<Answer> {
     const handler = this.handlers.get(channel);
-    if (!handler) {
-      sendJson(res, 200, {
-        ok: false,
-        error: { message: `No handler registered for '${channel}'` },
-      });
-      return;
-    }
+    if (!handler) return { ok: false, error: { message: `No handler registered for '${channel}'` } };
     try {
       this.options.guard.check(viewer, channel, args);
       this.options.guard.begin(viewer, channel);
-      const value = await handler(BRIDGE_EVENT, ...args);
       // An undefined value drops out of the JSON and arrives as undefined, as over IPC.
-      sendJson(res, 200, { ok: true, value });
+      return { ok: true, value: await handler(BRIDGE_EVENT, ...args) };
     } catch (err) {
       // The message ipcRenderer.invoke rejects with, so the renderer sees the same text.
       const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      sendJson(res, 200, {
-        ok: false,
-        error: { message: `Error invoking remote method '${channel}': ${message}` },
-      });
+      return { ok: false, error: { message: `Error invoking remote method '${channel}': ${message}` } };
+    }
+  }
+
+  /** A call whose JSON was uploaded, because it is too large for one request. */
+  private async uploadedCall(id: string, viewer: string): Promise<Record<string, unknown>> {
+    const upload = this.uploads.get(id);
+    if (!upload || upload.viewer !== viewer) throw new BadRequest('No such upload', 404);
+    this.uploads.delete(id);
+    try {
+      if (upload.size > MAX_CALL_BYTES) throw new BadRequest('The call is too large', 413);
+      return parseObject(await fs.promises.readFile(upload.filePath, 'utf-8'));
+    } finally {
+      fs.rmSync(path.dirname(upload.filePath), { recursive: true, force: true });
     }
   }
 
@@ -197,8 +262,8 @@ export class WebBridge {
       sendJson(res, 400, { error: 'Invalid PDF URL' });
       return;
     }
-    const projectId = decodeURIComponent(parts[0]);
-    const relativePath = parts.slice(1).map(decodeURIComponent).join('/');
+    const [projectId, ...segments] = parts.map(decodeSegment);
+    const relativePath = segments.join('/');
     const filePath = this.options.resolvePdf(projectId, relativePath);
     if (!filePath) {
       sendJson(res, 403, { error: 'Access denied' });
@@ -211,31 +276,41 @@ export class WebBridge {
     req: http.IncomingMessage,
     url: URL,
     res: http.ServerResponse,
+    viewer: string,
   ): Promise<void> {
-    const filePath = this.newTransferPath(url.searchParams.get('name') ?? 'upload');
+    const known = url.searchParams.get('id');
+    const id = known ?? randomUUID();
+    const upload = known
+      ? this.uploads.get(known)
+      : { viewer, filePath: this.newTransferPath(url.searchParams.get('name') ?? 'upload'), size: 0 };
+    if (!upload || upload.viewer !== viewer) throw new BadRequest('No such upload', 404);
+    if (known && Number(url.searchParams.get('offset')) !== upload.size) {
+      throw new BadRequest('Not the next piece of the upload', 409);
+    }
+    this.uploads.set(id, upload);
     await new Promise<void>((resolve, reject) => {
-      let received = 0;
-      const out = fs.createWriteStream(filePath);
+      const out = fs.createWriteStream(upload.filePath, { flags: 'a' });
+      const fail = (err: Error) => {
+        // A piece that broke off is never continued: what is on disk is not known.
+        this.uploads.delete(id);
+        out.destroy();
+        reject(err);
+      };
       req.on('data', (chunk: Buffer) => {
-        received += chunk.length;
-        if (received > MAX_UPLOAD_BYTES) {
-          req.destroy();
-          out.destroy();
-          reject(new Error('Upload too large'));
-        }
+        upload.size += chunk.length;
+        if (upload.size > MAX_UPLOAD_BYTES) fail(new BadRequest('Upload too large', 413));
       });
       req.pipe(out);
       out.on('finish', resolve);
-      out.on('error', reject);
-      req.on('error', reject);
+      out.on('error', fail);
+      req.on('error', fail);
+      req.on('aborted', () => fail(new BadRequest('The upload broke off')));
     });
-    sendJson(res, 200, { filePath });
+    sendJson(res, 200, { id, filePath: upload.filePath });
   }
 
   private async savePath(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf-8')) as {
-      defaultName?: unknown;
-    };
+    const body = await readJson(req, 64 * 1024);
     const name = typeof body.defaultName === 'string' ? body.defaultName : 'download';
     sendJson(res, 200, { filePath: this.newTransferPath(name) });
   }
@@ -276,6 +351,28 @@ function setViewer(req: http.IncomingMessage, res: http.ServerResponse): string 
     `${VIEWER_COOKIE}=${viewer}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${secure}`,
   );
   return viewer;
+}
+
+function parseObject(text: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value && typeof value === 'object') return value as Record<string, unknown>;
+  } catch {
+    // Said below.
+  }
+  throw new BadRequest('The body is not a JSON object');
+}
+
+async function readJson(req: http.IncomingMessage, limit: number): Promise<Record<string, unknown>> {
+  return parseObject((await readBody(req, limit)).toString('utf-8'));
+}
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw new BadRequest('The URL does not decode');
+  }
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -322,8 +419,9 @@ function readBody(req: http.IncomingMessage, limit: number): Promise<Buffer> {
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > limit) {
-        req.destroy();
-        reject(new Error('Request body too large'));
+        // Read on, and drop it: an answer to a request cut short would be lost.
+        chunks.length = 0;
+        reject(new BadRequest('Request body too large', 413));
         return;
       }
       chunks.push(chunk);

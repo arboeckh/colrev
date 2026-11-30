@@ -5,7 +5,7 @@ import * as path from 'path';
 import { once } from 'events';
 import type { AddressInfo } from 'net';
 import { execFileSync, spawn, type ChildProcess } from 'child_process';
-import { test as base, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { test as base, type BrowserContext, type Page } from '@playwright/test';
 import { startGateway } from './gateway';
 
 const REPO = path.resolve(__dirname, '../../..');
@@ -31,11 +31,13 @@ export class Preview {
   private gateway: ReturnType<typeof startGateway> | null = null;
 
   async start(): Promise<void> {
-    // The fake GitHub moves the backend's HOME into userData: give it what the machine's
-    // home has (refresh.sh's git identity), and nothing more. No .colrev: that a machine
+    // The fake GitHub moves the backend's HOME into userData: make it the machine's home, with
+    // the git identity earlier refreshes left there, and nothing more. No .colrev: that a machine
     // without one works is part of what is tested.
     fs.mkdirSync(this.userData, { recursive: true });
-    const gitconfig = '[user]\n\tname = agentixxx\n\temail = agentixxx@users.noreply.github.com\n';
+    const gitconfig = '[user]\n\tname = agentixxx\n\temail = agentixxx@users.noreply.github.com\n' +
+      // The remotes the fake GitHub makes have `main`, as GitHub's do.
+      '[init]\n\tdefaultBranch = main\n';
     fs.writeFileSync(path.join(this.userData, '.gitconfig'), gitconfig);
     const account = ({ login, name, token }: typeof ALICE) => ({ login, name, token, avatarUrl: '' });
     const data = { accounts: [account(ALICE), account(BOB)], repos: [], collaborators: [], invitations: [], releases: [] };
@@ -51,10 +53,12 @@ export class Preview {
         COLREV_PREVIEW_STATE: path.join(this.root, 'preview'),
         COLREV_FAKE_GITHUB_REGISTRY: this.registry,
         COLREV_FAKE_PUBMED_REGISTRY: path.join(DATA, 'pubmed.fixture.json'),
-        // The remotes the fake GitHub makes have `main`, as GitHub's do.
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'init.defaultBranch',
-        GIT_CONFIG_VALUE_0: 'main',
+        HOME: this.userData,
+        // What agentixxx's runner gives a preview's command (packages/runner/src/github.ts).
+        GIT_AUTHOR_NAME: 'agentixxx',
+        GIT_AUTHOR_EMAIL: 'agentixxx@users.noreply.github.com',
+        GIT_COMMITTER_NAME: 'agentixxx',
+        GIT_COMMITTER_EMAIL: 'agentixxx@users.noreply.github.com',
       },
     });
     this.gateway = startGateway(5173, this.limits);
@@ -133,9 +137,10 @@ export class Preview {
     return log.split('Traceback (most recent call last):').slice(1).map((t) => t.slice(0, 2_000));
   }
 
-  backendPid(): number {
+  backendPid(required = true): number {
     const own = execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf-8' }).split('\n');
     const line = own.find((l) => l.includes('-m colrev.ui_jsonrpc.server'));
+    if (!line && !required) return 0;
     if (!line) throw new Error('No backend is running');
     return Number(line.trim().split(/\s+/)[0]);
   }
@@ -215,10 +220,10 @@ export async function createReview(page: Page, title: string): Promise<string> {
  * is tolerated, unlike `test.fail`, which any failure satisfies (a browser that did not open,
  * a button that moved). Once the bug is fixed this throws: turn the call into an expectation.
  */
-export async function knownBug(info: TestInfo, title: string, wrong: () => unknown): Promise<void> {
+export async function knownBug(title: string, wrong: () => unknown): Promise<void> {
   if (!(await wrong())) {
     throw new Error(`"${title}" no longer happens: make this test expect that it does not`);
   }
-  info.annotations.push({ type: 'known bug', description: title });
+  base.info().annotations.push({ type: 'known bug', description: title });
   console.log(`      known bug: ${title}`);
 }
