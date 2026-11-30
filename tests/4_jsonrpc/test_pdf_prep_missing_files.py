@@ -121,3 +121,23 @@ class TestMissingFiles:
 
         assert "error" not in self._call("pdf_prep")
         assert self._statuses() == {"R1": "pdf_prepared", "R2": "pdf_prepared"}
+
+    def test_a_plain_pdf_is_matched_to_the_record_that_misses_it(self):
+        import base64
+
+        self._write_pdf("R1")
+        content = base64.b64encode(
+            (self.project / "data/pdfs/R1.pdf").read_bytes()
+        ).decode()
+
+        def match(filename: str, **params) -> str | None:
+            result = self._call(
+                "match_pdf_to_records", filename=filename, content=content, **params
+            )["result"]
+            return (result["best_match"] or {}).get("record_id")
+
+        # R2 is linked but not here; R1 is here, so it needs no file.
+        assert match("R2.pdf", missing_files=True) == "R2"
+        assert match("R1.pdf", missing_files=True) is None
+        # Uploading to records that need a PDF is unaffected.
+        assert match("R2.pdf") is None

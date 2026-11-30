@@ -458,6 +458,44 @@ describe('PdfsPage — PDFs a colleague has not shared yet', () => {
     expect(wrapper.text()).toContain('2 missing');
   });
 
+  it('uploads plain PDFs, matched to the missing records, without a zip', async () => {
+    const wrapper = await mountPage({ A: false, B: false });
+    ctx.mock.rpc
+      .on('match_pdf_to_records', ((p: { filename: string }) => ({
+        success: true,
+        project_id: TEST_PROJECT_ID,
+        filename: p.filename,
+        extraction_method: 'pdf_metadata',
+        extracted_metadata: null,
+        matches: [],
+        best_match: { record_id: p.filename[0].toUpperCase(), similarity: 0.95 },
+      })) as never)
+      .on('restore_pdf_file', { success: true } as never);
+
+    await wrapper.get('[data-testid="pdfs-restore-upload"]').trigger('click');
+    await flushPromises();
+    const input = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="pdfs-batch-upload-input"]',
+    )!;
+    Object.defineProperty(input, 'files', {
+      value: ['a.pdf', 'b.pdf'].map((n) => new File(['%PDF-1.4'], n)),
+      configurable: true,
+    });
+    input.dispatchEvent(new Event('change'));
+    const submit = () =>
+      document.body.querySelector<HTMLElement>('[data-testid="batch-upload-submit"]');
+    await vi.waitFor(() => expect(submit()).not.toBeNull());
+    submit()!.click();
+    await vi.waitFor(() => expect(ctx.mock.rpc.countOf('restore_pdf_file')).toBe(2));
+
+    const matched = ctx.mock.rpc.callsTo('match_pdf_to_records');
+    expect(matched.every((c) => c.params.missing_files === true)).toBe(true);
+    const restored = ctx.mock.rpc.callsTo('restore_pdf_file').map((c) => c.params.record_id);
+    expect(restored).toEqual(['A', 'B']);
+    expect(ctx.mock.rpc.countOf('upload_pdf')).toBe(0);
+    wrapper.unmount();
+  });
+
   it('lets a missing file be uploaded right there', async () => {
     const wrapper = await mountPage({ A: false, B: false });
     ctx.mock.rpc.on('restore_pdf_file', { success: true } as never);
@@ -475,7 +513,12 @@ describe('PdfsPage — PDFs a colleague has not shared yet', () => {
 
     expect(wrapper.text()).toContain('1 PDF is ready to prepare.');
     expect(wrapper.find(prepare).exists()).toBe(true);
+    expect(wrapper.findAll(notice)).toHaveLength(1);
     expect(wrapper.get(notice).text()).toContain("1 PDF isn't on this computer");
+    expect(wrapper.find(`${notice} [data-testid="pdf-share-import"]`).exists()).toBe(true);
+    // One header only: a second one left no room for the table's rows.
+    expect(wrapper.findAll('[data-testid="pdfs-stage-prepare-panel"] h2')).toHaveLength(1);
+    expect(wrapper.find('[data-testid="pdf-upload-missing-btn-B"]').exists()).toBe(true);
   });
 
   it('says nothing when every PDF is here', async () => {
@@ -490,6 +533,7 @@ describe('PdfsPage — PDFs a colleague has not shared yet', () => {
 
     expect(wrapper.find(notice).exists()).toBe(true);
     expect(wrapper.find(`${notice} [data-testid="pdf-share-import"]`).exists()).toBe(false);
+    expect(wrapper.find('[data-testid="pdfs-restore-upload"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="pdf-upload-missing-btn-A"]').exists()).toBe(false);
   });
 });
