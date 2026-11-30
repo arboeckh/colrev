@@ -360,6 +360,26 @@ class TestManagedReviewJSONRPC:
 
         self.repo.git.checkout(task["reviewers"][0]["branch_name"])
         self._commit_records(
+            [rec("R1", "rev_prescreen_included"), rec("R2", "md_processed")],
+            "Alice's first decision",
+        )
+        self.repo.git.checkout("dev")
+
+        # Finishing before every record is decided says what is left, not
+        # that a second reviewer must finish.
+        early = _request(
+            "apply_reconciliation",
+            self.project_id,
+            self.base_path,
+            task_id=task["id"],
+            resolved_by="alice",
+            override_blocks=True,
+        )
+        assert early["error"]["data"] == "InvalidStateError", early
+        assert "1 record(s) still need a decision" in early["error"]["message"]
+
+        self.repo.git.checkout(task["reviewers"][0]["branch_name"])
+        self._commit_records(
             [
                 rec("R1", "rev_prescreen_included"),
                 rec("R2", "rev_prescreen_excluded"),
@@ -378,14 +398,21 @@ class TestManagedReviewJSONRPC:
         assert preview["summary"]["manual_conflict_count"] == 0
         assert preview["summary"]["pending_count"] == 0
 
+        # What the app's Finish sends: no resolutions, blocks overridden.
         apply_response = _request(
             "apply_reconciliation",
             self.project_id,
             self.base_path,
             task_id=task["id"],
+            resolutions=[],
             resolved_by="alice",
+            override_blocks=True,
         )
         assert "error" not in apply_response
+        assert apply_response["result"]["resolved_count"] == 2
+        assert apply_response["result"]["retired_branches"] == [
+            task["reviewers"][0]["branch_name"]
+        ]
 
         review_manager = colrev.review_manager.ReviewManager(path_str=str(self.test_dir))
         review_manager.get_prescreen_operation(notify_state_transition_operation=False)

@@ -18,6 +18,8 @@ import HelpSection from '@/components/layout/HelpSection.vue';
           <li><span class="text-ink-800 font-medium">Review</span> — each reviewer screens independently.</li>
           <li><span class="text-ink-800 font-medium">Reconcile</span> — combine both reviewers' decisions and resolve disagreements.</li>
         </ol>
+        Reviewing alone has no Reconcile phase: there is nobody to disagree with.
+
       </HelpSection>
 
       <HelpSection :icon="Rocket" title="Launch phase">
@@ -37,14 +39,16 @@ import HelpSection from '@/components/layout/HelpSection.vue';
         <span class="text-ink-800 font-medium">Include</span> or
         <span class="text-ink-800 font-medium">Exclude</span>. Use the progress
         bar to jump between records. When finished, click
-        <span class="text-ink-800 font-medium">Continue to Reconciliation</span>.
+        <span class="text-ink-800 font-medium">Continue to Reconciliation</span>,
+        or <span class="text-ink-800 font-medium">Finish prescreen</span> when
+        reviewing alone, which applies your decisions directly.
         If you are collaborating online, use
         <span class="text-ink-800 font-medium">Save to remote</span> so the other
         reviewer can see your progress.
       </HelpSection>
 
       <HelpSection :icon="GitMerge" title="Reconcile phase">
-        Once both reviewers finish (or you do, when reviewing alone), open the Reconcile tab. Click
+        Once both reviewers finish, open the Reconcile tab. Click
         <span class="text-ink-800 font-medium">Start Reconciliation</span> to walk
         through agreements and conflicts. CoLRev auto-resolves matching decisions
         and asks you to decide on disagreements. After reconciliation is applied,
@@ -52,7 +56,7 @@ import HelpSection from '@/components/layout/HelpSection.vue';
       </HelpSection>
 
       <HelpSection :icon="ArrowRight" title="Moving forward">
-        After reconciliation is complete, click
+        After reconciliation is complete (or you finished reviewing alone), click
         <span class="text-ink-800 font-medium">Next</span> to proceed to PDFs,
         where full-text documents are retrieved and prepared for included records.
       </HelpSection>

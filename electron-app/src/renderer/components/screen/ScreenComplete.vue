@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Check, X, Pencil, CircleCheck, ArrowRight } from 'lucide-vue-next';
+import { Check, X, Pencil, CircleCheck, ArrowRight, Loader2 } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useReconcileGate } from '@/composables/useReconcileGate';
@@ -14,6 +14,9 @@ const props = defineProps<{
   readOnly?: boolean;
   showReconcileCta?: boolean;
   reconcileReady?: boolean;
+  /** Reviewed alone: finishing applies the decisions, with no reconciliation. */
+  showFinishCta?: boolean;
+  finishing?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -96,7 +99,7 @@ async function saveToRemote() {
     </div>
 
     <p
-      v-if="git.hasRemote && hasUnsavedWork"
+      v-if="git.hasRemote && hasUnsavedWork && !showFinishCta"
       class="text-xs text-amber-500 mt-5"
       data-testid="screen-unsaved-hint"
     >
@@ -106,7 +109,19 @@ async function saveToRemote() {
 
     <div class="flex flex-col items-center gap-3 mt-6">
       <Button
-        v-if="showReconcileButton"
+        v-if="showFinishCta"
+        size="lg"
+        class="min-w-56"
+        :disabled="finishing || readOnly"
+        data-testid="screen-finish-solo-btn"
+        @click="emit('navigateReconcile')"
+      >
+        <Loader2 v-if="finishing" class="h-4 w-4 mr-1.5 animate-spin" />
+        {{ finishing ? 'Applying your decisions…' : 'Finish screen' }}
+        <ArrowRight v-if="!finishing" class="h-4 w-4 ml-1.5" />
+      </Button>
+      <Button
+        v-else-if="showReconcileButton"
         size="lg"
         class="min-w-56"
         data-testid="screen-continue-reconcile-btn"
@@ -117,7 +132,7 @@ async function saveToRemote() {
       </Button>
       <div class="flex items-center gap-3">
         <Button
-          v-if="git.hasRemote && hasUnsavedWork"
+          v-if="git.hasRemote && hasUnsavedWork && !showFinishCta"
           size="sm"
           :disabled="isSavingToRemote"
           data-testid="screen-save-to-remote"
@@ -129,7 +144,7 @@ async function saveToRemote() {
           variant="outline"
           size="sm"
           data-testid="screen-edit-decisions-btn"
-          :disabled="readOnly"
+          :disabled="readOnly || finishing"
           @click="emit('editDecisions')"
         >
           <Pencil class="h-4 w-4 mr-1.5" />

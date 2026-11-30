@@ -36,10 +36,10 @@ test('a review from search to prepared PDFs', async ({ app, preview }) => {
     await include.click({ timeout: 5_000 }).catch(() => undefined);
     await app.waitForTimeout(700);
   }
-  await app.getByTestId('prescreen-save-to-remote').click();
-  await app.getByTestId('prescreen-continue-reconcile-btn').click({ timeout: 30_000 });
-  await app.getByTestId('reconcile-apply-btn').click({ timeout: 30_000 });
-  await expect(app.getByText(/Reconciled by/)).toBeVisible({ timeout: 30_000 });
+  // Alone there is nobody to reconcile with: finishing applies the decisions to dev.
+  await expect(app.getByTestId('workflow-phase-reconcile')).toHaveCount(0);
+  await app.getByTestId('prescreen-finish-solo-btn').click({ timeout: 30_000 });
+  await expect(app.getByTestId('solo-finished-summary')).toBeVisible({ timeout: 60_000 });
 
   await app.getByTestId('sidebar-pdfs').click();
   await app.getByTestId('pdfs-retrieve-cta').click();

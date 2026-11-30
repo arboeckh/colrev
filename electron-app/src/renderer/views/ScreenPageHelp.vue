@@ -14,6 +14,7 @@ import HelpSection from '@/components/layout/HelpSection.vue';
         Full-text screening follows the same Launch → Review → Reconcile pattern as
         prescreen. Use the stepper at the top to switch phases. Each reviewer works
         through their own queue; reconciliation combines both sets of decisions.
+        Reviewing alone has no Reconcile phase: there is nobody to disagree with.
       </HelpSection>
 
       <HelpSection :icon="Rocket" title="Launch phase">
@@ -33,13 +34,15 @@ import HelpSection from '@/components/layout/HelpSection.vue';
         overall <span class="text-ink-800 font-medium">Include</span> or
         <span class="text-ink-800 font-medium">Exclude</span> decision. The app
         advances to the next undecided record automatically. When done, continue
-        to Reconciliation and use
+        to Reconciliation (or click
+        <span class="text-ink-800 font-medium">Finish screen</span> when reviewing
+        alone, which applies your decisions directly) and use
         <span class="text-ink-800 font-medium">Save to remote</span> if
         collaborators cannot see your work yet.
       </HelpSection>
 
       <HelpSection :icon="GitMerge" title="Reconcile phase">
-        After both reviewers finish (or you do, when reviewing alone), open the Reconcile tab and click
+        After both reviewers finish, open the Reconcile tab and click
         <span class="text-ink-800 font-medium">Start Reconciliation</span>. Work
         through the walkthrough to resolve conflicts — criteria-level disagreements
         are shown alongside overall decisions. Export CSV or JSON audit logs after
@@ -47,7 +50,7 @@ import HelpSection from '@/components/layout/HelpSection.vue';
       </HelpSection>
 
       <HelpSection :icon="ArrowRight" title="Moving forward">
-        After reconciliation, click <span class="text-ink-800 font-medium">Next</span>
+        After reconciliation (or finishing alone), click <span class="text-ink-800 font-medium">Next</span>
         to proceed to Data, where structured information is extracted from included
         records.
       </HelpSection>

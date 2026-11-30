@@ -46,8 +46,14 @@ interface ScreenEnrichedRecord extends ScreenQueueRecord {
 
 const props = withDefaults(defineProps<{
   embedded?: boolean;
+  /** The round is reviewed alone: no reconciliation, finishing applies the decisions. */
+  solo?: boolean;
+  /** A solo finish is under way (`useSoloReviewFinish`). */
+  finishing?: boolean;
 }>(), {
   embedded: false,
+  solo: false,
+  finishing: false,
 });
 
 const emit = defineEmits<{
@@ -719,8 +725,10 @@ onUnmounted(() => {
       :included-count="completeIncludedCount"
       :excluded-count="completeExcludedCount"
       :read-only="isReadOnly"
-      :show-reconcile-cta="embedded"
+      :show-reconcile-cta="embedded && !solo"
       :reconcile-ready="isPageReady"
+      :show-finish-cta="embedded && solo && isPageReady && managedReview.activeScreenTask != null"
+      :finishing="finishing"
       @edit-decisions="enterEditMode"
       @navigate-reconcile="emit('navigateReconcile')"
     />
