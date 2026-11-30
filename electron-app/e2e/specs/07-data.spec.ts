@@ -3,7 +3,8 @@
  *
  * Loads `post-screen`. Single-reviewer: alice configures 3 extraction fields,
  * fills values for every rev_included record, exports CSV. End state: every
- * rev_included record reaches rev_synthesized.
+ * rev_included record reaches rev_synthesized, the step is saved and pushed on
+ * its own, and the Approve step makes it the approved version (main).
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -350,6 +351,48 @@ test.describe('data', () => {
     expect(stillIncluded.length).toBe(0);
 
     await workspace.markPhase(electronApp, 'data-done');
+
+    // ---------------------------------------------------------------
+    // Phase D: finishing the step saved it and shared it on its own —
+    // nothing left uncommitted, dev on the remote.
+    // ---------------------------------------------------------------
+    const gitIn = (...args: string[]) =>
+      execFileSync('git', args, { cwd: aliceProjectPath, encoding: 'utf-8' }).trim();
+    await expect
+      .poll(() => gitIn('status', '--porcelain'), { timeout: 30_000 })
+      .toBe('');
+    await expect
+      .poll(
+        () => {
+          gitIn('fetch', 'origin');
+          return gitIn('rev-parse', 'origin/dev') === gitIn('rev-parse', 'dev');
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
+    expect(gitIn('log', '-1', '--format=%s')).toMatch(/^Data extraction: \d+ records?$/);
+
+    // ---------------------------------------------------------------
+    // Phase E: the completion screen leads to Approve, which makes dev the
+    // approved version (main).
+    // ---------------------------------------------------------------
+    console.log('[data] continuing to Approve');
+    await clickWhenEnabled(window, '[data-testid="data-continue-approve"]', 10_000);
+    await window.waitForSelector('[data-testid="approve-page"]', { timeout: 15_000 });
+    await clickWhenEnabled(window, '[data-testid="approve-changes"]', 30_000);
+    await window.waitForSelector('[data-testid="approve-all-approved"]', { timeout: 60_000 });
+    await window.waitForFunction(
+      () => (self as any).__pinia__?._s.get('git')?.currentBranch === 'dev',
+      { timeout: 30_000 },
+    );
+    expect(gitIn('rev-parse', 'main')).toBe(gitIn('rev-parse', 'dev'));
+    await expect(window.locator('[data-testid="sidebar-approve"]')).toHaveAttribute(
+      'data-step-status',
+      'complete',
+      { timeout: 30_000 },
+    );
+
+    await workspace.markPhase(electronApp, 'approved');
 
     if (process.env.BUILD_FIXTURES === '1') {
       // Commit any uncommitted data changes so the snapshot is on a clean

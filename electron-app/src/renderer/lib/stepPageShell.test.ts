@@ -24,8 +24,12 @@ describe('resolveNextStepRoute', () => {
     }
   });
 
-  it('returns null for the last step (data)', () => {
-    expect(resolveNextStepRoute('data', 'proj-1')).toBeNull();
+  it('leads from the last pipeline step (data) to Approve', () => {
+    expect(resolveNextStepRoute('data', 'proj-1')).toBe('/project/proj-1/approve');
+  });
+
+  it('returns null for the last step (approve)', () => {
+    expect(resolveNextStepRoute('approve', 'proj-1')).toBeNull();
   });
 
   it('returns null when step is null', () => {

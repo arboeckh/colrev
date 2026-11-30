@@ -37,13 +37,12 @@ import HelpSection from '@/components/layout/HelpSection.vue';
       </HelpSection>
 
       <HelpSection :icon="Check" title="Wrapping up">
-        Data extraction is the final pipeline step. Click
-        <span class="text-ink-800 font-medium">Back to Overview</span> to review
-        overall progress. From there you can
-        <span class="text-ink-800 font-medium">Publish</span> to promote your work
-        to the official version of the review, or create a
-        <span class="text-ink-800 font-medium">Release</span> when you need a
-        frozen, citable snapshot.
+        Data extraction is the last step that works on records. Once every record is
+        extracted, CoLRev saves your extractions and shares them with collaborators.
+        Then <span class="text-ink-800 font-medium">Continue to Approve</span> to make
+        your work the approved version of the review. A
+        <span class="text-ink-800 font-medium">Release</span>, a frozen, citable
+        snapshot, is always made from the approved version.
       </HelpSection>
     </div>
   </HelpDrawer>

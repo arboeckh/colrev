@@ -648,15 +648,15 @@ export const useGitStore = defineStore('git', () => {
     if (pushError !== null) {
       reportGitFailure('push', pushError);
       notifications.warning(
-        'Published here, not yet shared',
+        'Approved here, not yet shared',
         pushError === 'OFFLINE'
-          ? 'The new version is on this computer only. It is uploaded automatically once the connection is back.'
-          : 'The new version is on this computer only. It is uploaded automatically once the problem above is resolved.',
+          ? 'The approved version is on this computer only. It is uploaded automatically once the connection is back.'
+          : 'The approved version is on this computer only. It is uploaded automatically once the problem above is resolved.',
       );
       return true;
     }
 
-    notifications.success('Version published', 'Your changes have been published as a stable version.');
+    notifications.success('Changes approved', 'Your changes are now the approved version of the review.');
     return true;
   }
 

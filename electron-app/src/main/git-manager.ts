@@ -549,23 +549,30 @@ async function validateTagName(
 }
 
 /**
- * Tag HEAD with an annotated tag. Retry-safe: a tag of that name that already
- * points at HEAD (an earlier attempt got this far) is reused; one that points
- * elsewhere is an error, never moved.
+ * Tag `target` (a commit-ish, HEAD by default) with an annotated tag.
+ * Retry-safe: a tag of that name that already points at the target (an earlier
+ * attempt got this far) is reused; one that points elsewhere is an error,
+ * never moved.
  */
 export async function gitCreateTag(
   projectPath: string,
   tagName: string,
   message: string,
+  target = 'HEAD',
 ): Promise<GitResult> {
   const { exec } = await import('dugite');
   const invalid = await validateTagName(exec, projectPath, tagName);
   if (invalid) return invalid;
 
+  const targetCommit = await exec(['rev-parse', '--verify', '--quiet', `${target}^{commit}`], projectPath);
+  if (targetCommit.exitCode !== 0) {
+    return { success: false, error: `Cannot tag ${target}: it does not exist in this repository.` };
+  }
+  const commit = targetCommit.stdout.trim();
+
   const existing = await exec(['rev-parse', '--verify', '--quiet', `refs/tags/${tagName}^{commit}`], projectPath);
   if (existing.exitCode === 0) {
-    const head = await exec(['rev-parse', '--verify', 'HEAD^{commit}'], projectPath);
-    if (head.exitCode === 0 && head.stdout.trim() === existing.stdout.trim()) {
+    if (existing.stdout.trim() === commit) {
       return { success: true };
     }
     return {
@@ -574,7 +581,7 @@ export async function gitCreateTag(
     };
   }
 
-  const result = await exec(['tag', '-a', tagName, '-m', message], projectPath);
+  const result = await exec(['tag', '-a', tagName, '-m', message, commit], projectPath);
   if (result.exitCode !== 0) {
     return { success: false, error: result.stderr || `Failed to create tag ${tagName}` };
   }

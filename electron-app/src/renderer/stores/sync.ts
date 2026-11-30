@@ -158,7 +158,7 @@ export const useSyncStore = defineStore('sync', () => {
     if (mainPushFailure.value) {
       return {
         kind: 'push',
-        message: 'Your published version could not be uploaded. Syncing will retry on its own.',
+        message: 'Your approved version could not be uploaded. Syncing will retry on its own.',
       };
     }
     if (pullFailure.value) {
@@ -363,8 +363,8 @@ export const useSyncStore = defineStore('sync', () => {
       if (ok) {
         if (mainPushFailure.value !== null || auto) {
           notifications.success(
-            'Version published',
-            'Your published version has now reached the remote.',
+            'Approved version uploaded',
+            'Your approved version has now reached the remote.',
           );
         }
         mainPushFailure.value = null;

@@ -19,6 +19,8 @@ const props = defineProps<{
   showDelta?: boolean;
   downstreamStates?: string[];
   suppressCounts?: boolean;
+  /** Replaces the record-state count of records waiting here (Approve step). */
+  waitingOverride?: number;
   isFirst?: boolean;
   isLast?: boolean;
 }>();
@@ -39,6 +41,7 @@ const stepStatus = computed(() => projects.getStepStatus(props.step.id));
 
 // Count of records in input states (waiting for this step)
 const pendingRecords = computed(() => {
+  if (props.waitingOverride !== undefined) return props.suppressCounts ? 0 : props.waitingOverride;
   if (props.suppressCounts || !props.recordCounts) return 0;
   return props.step.inputStates.reduce((sum, state) => {
     return sum + (props.recordCounts?.[state] ?? 0);
@@ -139,7 +142,7 @@ const isGateStep = computed(() => props.step.stepKind === 'gate');
               </span>
             </TooltipTrigger>
             <TooltipContent side="right" class="max-w-[200px]">
-              <p class="text-xs">{{ deltaPendingRecords }} new record{{ deltaPendingRecords !== 1 ? 's' : '' }} from dev that have reached this step</p>
+              <p class="text-xs">{{ deltaPendingRecords }} new record{{ deltaPendingRecords !== 1 ? 's' : '' }}, not approved yet, that have reached this step</p>
             </TooltipContent>
           </Tooltip>
           <Tooltip v-if="forwardedRecords > 0 && !deltaPendingRecords">
@@ -163,7 +166,8 @@ const isGateStep = computed(() => props.step.stepKind === 'gate');
               </span>
             </TooltipTrigger>
             <TooltipContent side="right" class="max-w-[200px]">
-              <p class="text-xs">{{ pendingRecords }} record{{ pendingRecords !== 1 ? 's' : '' }} waiting to be processed</p>
+              <p v-if="waitingOverride !== undefined" class="text-xs">{{ pendingRecords }} record{{ pendingRecords !== 1 ? 's' : '' }} with changes waiting to be approved</p>
+              <p v-else class="text-xs">{{ pendingRecords }} record{{ pendingRecords !== 1 ? 's' : '' }} waiting to be processed</p>
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>

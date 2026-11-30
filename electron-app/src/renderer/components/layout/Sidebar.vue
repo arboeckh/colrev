@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { LayoutDashboard, BookOpen, Settings } from 'lucide-vue-next';
+import { LayoutDashboard, BookOpen, Settings, Tag } from 'lucide-vue-next';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import SidebarItem from './SidebarItem.vue';
 import { UserMenu } from '@/components/common';
@@ -23,6 +23,7 @@ const managedReview = useManagedReviewStore();
 const isOverviewActive = computed(() => route.name === 'project-overview');
 const isDefinitionActive = computed(() => route.meta.step === 'review_definition');
 const isSettingsActive = computed(() => route.name === 'project-settings');
+const isReleaseActive = computed(() => route.name === 'project-release');
 
 // Get record counts from the current project status
 const recordCounts = computed(() => {
@@ -73,6 +74,15 @@ const showUnpublishedLegend = computed(
     git.branchDelta.new_record_count > 0,
 );
 
+// Records whose changes on the working copy are not approved yet: what waits
+// at the Approve step.
+const approveWaiting = computed(() => {
+  if (!git.hasDevBranch || git.devAheadOfMain === 0) return 0;
+  const delta = git.branchDelta;
+  if (!delta) return 0;
+  return delta.new_record_count + delta.changed_record_count + delta.removed_record_count;
+});
+
 // True when delta badges should render
 const showDelta = computed(() => git.isOnDev || managedReview.isOnReviewerBranch);
 
@@ -91,10 +101,14 @@ const suppressCountsForStep = computed(() => {
 });
 
 // For each pipeline step, compute states that indicate records have passed through this step
-// (needed for delta badge counting in SidebarItem)
+// (needed for delta badge counting in SidebarItem): the step's own outputs that
+// do not drop records, and every state of the steps after it. Without its own
+// outputs the last step (data) never counted the records it completed.
 const downstreamStatesPerStep = computed(() => {
-  return PIPELINE_STEPS.map((_, index) => {
+  return PIPELINE_STEPS.map((step, index) => {
     const passed = new Set<string>();
+    const terminal = new Set<string>(step.terminalOutputStates ?? []);
+    step.outputStates.filter((s) => !terminal.has(s)).forEach((s) => passed.add(s));
     for (let i = index + 1; i < PIPELINE_STEPS.length; i++) {
       PIPELINE_STEPS[i].inputStates.forEach((s) => passed.add(s));
       PIPELINE_STEPS[i].outputStates.forEach((s) => passed.add(s));
@@ -137,7 +151,7 @@ const downstreamStatesPerStep = computed(() => {
       <div v-if="showBadgeLegend" class="flex flex-col gap-1 mb-2 px-3">
         <div v-if="showUnpublishedLegend" class="flex items-center gap-1.5">
           <span class="flex h-4 min-w-4 items-center justify-center rounded-full border border-eucalyptus-300/50 bg-eucalyptus-50 px-1 text-[10px] tabular-nums text-eucalyptus-700 font-medium">+n</span>
-          <span class="text-[10.5px] text-ink-500">new, not published yet</span>
+          <span class="text-[10.5px] text-ink-500">new, not approved yet</span>
         </div>
         <div class="flex items-center gap-1.5">
           <span class="flex h-4 min-w-4 items-center justify-center rounded-full bg-cream-200 px-1 text-[10px] tabular-nums text-ink-700 font-medium">n</span>
@@ -152,13 +166,26 @@ const downstreamStatesPerStep = computed(() => {
           :delta-by-state="git.branchDelta?.delta_by_state ?? null" :show-delta="showDelta"
           :downstream-states="downstreamStatesPerStep[index]"
           :suppress-counts="suppressCountsForStep.has(step.id)"
+          :waiting-override="step.id === 'approve' ? approveWaiting : undefined"
           :is-first="index === 0" :is-last="index === PIPELINE_STEPS.length - 1" />
       </nav>
+
+      <!-- Release: cut a citable version from what has been approved. Outside
+           the pipeline: it is done on purpose, not as the next step. -->
+      <RouterLink :to="`/project/${projectId}/release`" data-testid="sidebar-release"
+        class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] transition-colors mt-3" :class="[
+          isReleaseActive
+            ? 'bg-card border border-sidebar-border text-ink-900 font-medium'
+            : 'text-ink-600 hover:bg-card/60 hover:text-ink-900',
+        ]">
+        <Tag class="h-3.5 w-3.5" />
+        <span>Release</span>
+      </RouterLink>
 
       <!-- Settings link. The page and its route already existed; nothing in the
            app linked to it, so it was reachable only by typing the URL. -->
       <RouterLink :to="`/project/${projectId}/settings`" data-testid="sidebar-settings"
-        class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] transition-colors mt-3" :class="[
+        class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] transition-colors mt-1" :class="[
           isSettingsActive
             ? 'bg-card border border-sidebar-border text-ink-900 font-medium'
             : 'text-ink-600 hover:bg-card/60 hover:text-ink-900',

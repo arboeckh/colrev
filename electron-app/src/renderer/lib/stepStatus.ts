@@ -34,6 +34,30 @@ export interface StepStatusContext {
   managedStepStatus: StepStatus | null;
   /** Reviewer-branch: steps after the active review step render as pending. */
   suppressCounts: boolean;
+  /** Git state behind the Approve step (UI-only input); null while unknown. */
+  approval?: ApprovalState | null;
+}
+
+export interface ApprovalState {
+  /** Commits on the working copy (dev) that the approved version (main) lacks. */
+  unapprovedCommits: number;
+}
+
+/**
+ * The Approve step: where the working copy (dev) becomes the approved version
+ * (main), the one a release is cut from. Not an engine operation, so its
+ * status comes from git: done while nothing waits for approval, the step in
+ * progress once the last pipeline step (data) is done and something does.
+ */
+export function computeApproveStatus(input: {
+  approval: ApprovalState | null;
+  dataState: StatusStepState | null;
+  totalRecords: number;
+}): StepStatus {
+  if (!input.approval || input.totalRecords === 0) return 'pending';
+  if (input.approval.unapprovedCommits === 0) return 'complete';
+  if (input.dataState === 'complete') return 'active';
+  return 'pending';
 }
 
 // Pure function: no Vue reactivity or store access.
@@ -52,6 +76,15 @@ export function computeStepStatus(
 
   if (step.id === 'review_definition') {
     return 'active';
+  }
+
+  if (step.id === 'approve') {
+    if (searchStale || suppressCounts) return 'pending';
+    return computeApproveStatus({
+      approval: ctx.approval ?? null,
+      dataState: steps?.data?.state ?? null,
+      totalRecords,
+    });
   }
 
   if (step.id === 'search') {

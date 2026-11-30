@@ -251,7 +251,8 @@ export type WorkflowStep =
   | 'pdf_prep'
   | 'pdfs'
   | 'screen'
-  | 'data';
+  | 'data'
+  | 'approve';
 
 export interface WorkflowStepInfo {
   id: WorkflowStep;
@@ -352,8 +353,21 @@ export const WORKFLOW_STEPS: WorkflowStepInfo[] = [
     description: 'Data extraction',
     route: 'data',
     inputStates: ['rev_included'],
+    // Synthesized records are the review's result, not records that dropped
+    // out: they count as completed here, so they are not terminal.
     outputStates: ['rev_synthesized'],
-    terminalOutputStates: ['rev_synthesized'],
     operations: ['data'],
+  },
+  {
+    // Not an engine operation: approving moves the working copy (dev) into
+    // the approved version (main), the only version a release is cut from.
+    // Its status comes from git (see `computeApproveStatus`).
+    id: 'approve',
+    label: 'Approve',
+    description: 'Approve your changes for the next release',
+    route: 'approve',
+    inputStates: [],
+    outputStates: [],
+    operations: [],
   },
 ];

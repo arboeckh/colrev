@@ -695,7 +695,7 @@ describe('sync coordinator', () => {
       await sync.tick();
 
       expect(ops.pushBranch).toHaveBeenCalledWith('main', { quiet: true });
-      expect(success).toHaveBeenCalledWith('Version published', expect.any(String));
+      expect(success).toHaveBeenCalledWith('Approved version uploaded', expect.any(String));
     });
 
     it('backs off when the push fails and does not retry on every tick', async () => {

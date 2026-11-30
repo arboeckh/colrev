@@ -68,6 +68,7 @@ export function useProject() {
       pdfs: 'pdfs',
       screen: 'screen',
       data: 'data',
+      approve: 'approve',
     };
 
     if (projectId.value) {

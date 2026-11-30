@@ -13,6 +13,6 @@ describe('PIPELINE_STEPS', () => {
 
   it('contains all pipeline steps in order', () => {
     const ids = PIPELINE_STEPS.map((s) => s.id);
-    expect(ids).toEqual(['search', 'preprocessing', 'prescreen', 'pdfs', 'screen', 'data']);
+    expect(ids).toEqual(['search', 'preprocessing', 'prescreen', 'pdfs', 'screen', 'data', 'approve']);
   });
 });

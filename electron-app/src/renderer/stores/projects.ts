@@ -18,6 +18,7 @@ import {
   stepsByOperation,
   type StepStatus,
   type StepsByOperation,
+  type ApprovalState,
 } from '@/lib/stepStatus';
 // Lazy use only — not called at store init time (circular dep safe via Vite ESM live bindings).
 import { useGitStore } from './git';
@@ -468,12 +469,21 @@ export const useProjectsStore = defineStore('projects', () => {
       }
     }
 
+    // Only the Approve step reads git; without a dev branch there is no
+    // working copy apart from the approved version, so nothing to approve.
+    let approval: ApprovalState | null = null;
+    if (step.id === 'approve') {
+      const git = useGitStore();
+      approval = git.hasDevBranch ? { unapprovedCommits: git.devAheadOfMain } : null;
+    }
+
     return computeStepStatus(step, stepIndex, WORKFLOW_STEPS, {
       steps: payloadSteps.value,
       searchStale: hasStaleSearchSources.value,
       totalRecords: currentStatus.value?.total_records ?? 0,
       managedStepStatus: managedStatus,
       suppressCounts,
+      approval,
     });
   }
 
