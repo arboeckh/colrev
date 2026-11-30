@@ -12,6 +12,7 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import {
   setupRendererTest,
   makeProjectStatus,
+  operationResponse,
   makeStatusStep,
   statusResponse,
   settingsResponse,
@@ -303,5 +304,101 @@ describe('PdfsPage — loading, retry and concurrent uploads', () => {
     // A is done and gone; B's spinner is still there.
     expect(rowIds(wrapper)).toEqual([b]);
     expect(wrapper.get(`[data-testid="pdf-upload-btn-${b}"]`).text()).toContain('Uploading');
+  });
+});
+
+// -- operations save unsaved work first -------------------------------------
+
+describe('PdfsPage — save before an operation', () => {
+  let ctx: RendererTestContext;
+  let order: string[];
+
+  function status(operation: 'pdf_get' | 'pdf_prep') {
+    return makeProjectStatus({
+      total_records: 2,
+      steps: PIPELINE_OPERATIONS.map((op) =>
+        makeStatusStep(op, {
+          state_counts:
+            op !== operation
+              ? {}
+              : op === 'pdf_prep'
+                ? { pdf_imported: 2 }
+                : { rev_prescreen_included: 2 },
+        }),
+      ),
+    });
+  }
+
+  beforeEach(() => {
+    ctx = setupRendererTest();
+    order = [];
+    ctx.mock.rpc
+      .on('get_settings', settingsResponse())
+      .on('list_managed_review_tasks', (params) => tasksResponse(params.kind))
+      .on('get_records', recordsResponse(NEEDS_UPLOAD) as never)
+      .on('commit_changes', ((params: { message: string }) => {
+        order.push(`save: ${params.message}`);
+        ctx.setGitState({ branch: 'dev' });
+        return {
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          committed: true,
+          commit_sha: 'abc',
+          changed_files: ['data/records.bib'],
+          message: params.message,
+        };
+      }) as never);
+    for (const op of ['pdf_get', 'pdf_prep'] as const) {
+      ctx.mock.rpc.on(op, (() => {
+        order.push(op);
+        return operationResponse(op);
+      }) as never);
+    }
+  });
+
+  async function run(operation: 'pdf_get' | 'pdf_prep', dirty: boolean, headerKnows = true) {
+    ctx.mock.rpc.on('get_status', statusResponse(status(operation)));
+    ctx.openProject();
+    useProjectsStore().currentProject!.status = status(operation);
+    const uncommittedChanges = dirty ? 1 : 0;
+    const snapshot = ctx.setGitState({ branch: 'dev', uncommittedChanges: headerKnows ? uncommittedChanges : 0 });
+    const wrapper = mount(PdfsPage);
+    await flushPromises();
+    if (!headerKnows) ctx.mock.setGitSnapshot({ ...snapshot, uncommittedChanges });
+
+    const id = operation === 'pdf_get' ? 'pdfs-retrieve-cta' : 'pdfs-prepare-btn';
+    const button = wrapper.get(`[data-testid="${id}"]`);
+    expect(button.attributes('disabled')).toBeUndefined();
+    await button.trigger('click');
+    await flushPromises();
+    return wrapper.get(`[data-testid="${id}"]`);
+  }
+
+  it('saves unsaved uploads, then prepares', async () => {
+    await run('pdf_prep', true);
+    expect(order).toEqual(['save: Save before preparing PDFs', 'pdf_prep']);
+  });
+
+  it('saves before retrieving too', async () => {
+    await run('pdf_get', true);
+    expect(order).toEqual(['save: Save before retrieving PDFs', 'pdf_get']);
+  });
+
+  it('prepares straight away when nothing is unsaved', async () => {
+    await run('pdf_prep', false);
+    expect(order).toEqual(['pdf_prep']);
+  });
+
+  it('saves work the header has not noticed yet', async () => {
+    await run('pdf_prep', true, false);
+    expect(order).toEqual(['save: Save before preparing PDFs', 'pdf_prep']);
+  });
+
+  it('does not prepare when the save fails, and can be tried again', async () => {
+    ctx.mock.rpc.onError('commit_changes', { message: 'no space left' });
+    const button = await run('pdf_prep', true);
+    expect(ctx.mock.rpc.countOf('commit_changes')).toBe(1);
+    expect(order).toEqual([]);
+    expect(button.attributes('disabled')).toBeUndefined();
   });
 });

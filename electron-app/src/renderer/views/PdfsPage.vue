@@ -27,6 +27,7 @@ import {
 import { useProjectsStore } from '@/stores/projects';
 import { useBackendStore } from '@/stores/backend';
 import { useNotificationsStore } from '@/stores/notifications';
+import { usePendingChangesStore } from '@/stores/pendingChanges';
 import { useProjectDataStore } from '@/stores/projectData';
 import { useProjectDataChanged } from '@/composables/useProjectDataChanged';
 import { useReadOnly } from '@/composables/useReadOnly';
@@ -42,6 +43,7 @@ const projects = useProjectsStore();
 const backend = useBackendStore();
 const notifications = useNotificationsStore();
 const projectData = useProjectDataStore();
+const pending = usePendingChangesStore();
 const { isReadOnly } = useReadOnly();
 
 type StageId = PdfStageId;
@@ -497,6 +499,11 @@ useProjectDataChanged(async () => {
   await loadRecords();
 });
 
+// Both operations refuse to run on uncommitted records, which is what an upload
+// (or marking a PDF as not available) leaves behind.
+const saveBeforeRetrieving = () => pending.saveIfPending('Save before retrieving PDFs');
+const saveBeforePreparing = () => pending.saveIfPending('Save before preparing PDFs');
+
 function handleOperationComplete() {
   userSelectedStage.value = null;
 }
@@ -647,6 +654,7 @@ onMounted(async () => {
             :disabled="!canRunPdfGet"
             show-progress
             test-id="pdfs-retrieve-cta"
+            :before-run="saveBeforeRetrieving"
             @success="handleOperationComplete"
             @error="handleOperationError"
           />
@@ -762,6 +770,7 @@ onMounted(async () => {
               :disabled="!canRunPdfPrep"
               show-progress
               test-id="pdfs-prepare-btn"
+              :before-run="saveBeforePreparing"
               @success="handleOperationComplete"
               @error="handleOperationError"
             />

@@ -40,6 +40,7 @@ from colrev.ui_jsonrpc.framework import ProjectResponse
 from colrev.ui_jsonrpc.framework import ProjectScopedRequest
 from colrev.ui_jsonrpc.framework import make_progress_callback
 from colrev.ui_jsonrpc.framework import rpc_method
+from colrev.ui_jsonrpc.framework.standalone import without_docker_steps
 
 logger = logging.getLogger(__name__)
 
@@ -164,11 +165,12 @@ class PDFGetHandler(BaseHandler):
             # CleanRepoRequiredError, losing the quarantine details.
             pdf_get_operation = self.op(OperationsType.pdf_get, notify=attempt == 1)
             try:
-                pdf_get_operation.main(
-                    progress_callback=make_progress_callback(
-                        ProgressEventKind.pdf_get_progress, source="pdf_get"
-                    ),
-                )
+                with without_docker_steps(self.review_manager):
+                    pdf_get_operation.main(
+                        progress_callback=make_progress_callback(
+                            ProgressEventKind.pdf_get_progress, source="pdf_get"
+                        ),
+                    )
                 last_exc = None
                 break
             except (
@@ -368,31 +370,32 @@ class PDFGetHandler(BaseHandler):
                 notify_state_transition_operation=False,
             )
 
-            # Set up package endpoints (same pattern as PDFPrep.main())
-            package_manager = PackageManager()
-            pdf_prep_operation.pdf_prep_package_endpoints = {}
-            for pdf_prep_pe in (
-                self.review_manager.settings.pdf_prep.pdf_prep_package_endpoints
-            ):
-                pdf_prep_class = package_manager.get_package_endpoint_class(
-                    package_type=EndpointType.pdf_prep,
-                    package_identifier=pdf_prep_pe["endpoint"],
-                )
-                pdf_prep_operation.pdf_prep_package_endpoints[
-                    pdf_prep_pe["endpoint"]
-                ] = pdf_prep_class(
-                    pdf_prep_operation=pdf_prep_operation,
-                    settings=pdf_prep_pe,
-                )
+            with without_docker_steps(self.review_manager):
+                # Set up package endpoints (same pattern as PDFPrep.main())
+                package_manager = PackageManager()
+                pdf_prep_operation.pdf_prep_package_endpoints = {}
+                for pdf_prep_pe in (
+                    self.review_manager.settings.pdf_prep.pdf_prep_package_endpoints
+                ):
+                    pdf_prep_class = package_manager.get_package_endpoint_class(
+                        package_type=EndpointType.pdf_prep,
+                        package_identifier=pdf_prep_pe["endpoint"],
+                    )
+                    pdf_prep_operation.pdf_prep_package_endpoints[
+                        pdf_prep_pe["endpoint"]
+                    ] = pdf_prep_class(
+                        pdf_prep_operation=pdf_prep_operation,
+                        settings=pdf_prep_pe,
+                    )
 
-            # Re-load the record after pdf_get_man saved it
-            fresh_records = self.review_manager.dataset.load_records_dict()
-            fresh_record_dict = fresh_records[req.record_id]
+                # Re-load the record after pdf_get_man saved it
+                fresh_records = self.review_manager.dataset.load_records_dict()
+                fresh_record_dict = fresh_records[req.record_id]
 
-            # Run prep on this single record
-            prepped_record_dict = pdf_prep_operation.prepare_pdf(
-                {"record": fresh_record_dict}
-            )
+                # Run prep on this single record
+                prepped_record_dict = pdf_prep_operation.prepare_pdf(
+                    {"record": fresh_record_dict}
+                )
 
             # Save the prepped record
             self.review_manager.dataset.save_records_dict(

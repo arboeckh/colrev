@@ -213,6 +213,10 @@ def main() -> None:
 
     _pubmed_mock.install_if_enabled()
 
+    from colrev.ui_jsonrpc.framework import standalone
+
+    standalone.disable_docker()
+
     # Run stdio server
     run_stdio_server()
 

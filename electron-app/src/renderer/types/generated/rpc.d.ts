@@ -1187,7 +1187,6 @@ export interface InitProjectRequest {
   base_path?: string;
   example?: boolean;
   force_mode?: boolean;
-  light?: boolean;
   project_id: string;
   review_type?: string;
   title?: string | null;

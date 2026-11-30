@@ -18,6 +18,7 @@ from colrev.ui_jsonrpc.framework import portability
 from colrev.ui_jsonrpc.framework import ProjectResponse
 from colrev.ui_jsonrpc.framework import ProjectScopedRequest
 from colrev.ui_jsonrpc.framework import rpc_method
+from colrev.ui_jsonrpc.framework.standalone import without_docker_steps
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,10 @@ class PDFPrepHandler(BaseHandler):
         logger.info("Running pdf-prep operation for project %s", req.project_id)
 
         pdf_prep_operation = self.op(OperationsType.pdf_prep, notify=True)
-        pdf_prep_operation.main(reprocess=req.reprocess, batch_size=req.batch_size)
+        with without_docker_steps(self.review_manager):
+            pdf_prep_operation.main(
+                reprocess=req.reprocess, batch_size=req.batch_size
+            )
 
         return PDFPrepResponse(
             project_id=req.project_id,
