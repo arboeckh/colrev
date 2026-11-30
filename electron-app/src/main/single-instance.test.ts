@@ -82,4 +82,3 @@ describe('acquireSingleInstance', () => {
     expect(late.quit).toHaveBeenCalledOnce();
   });
 });
-

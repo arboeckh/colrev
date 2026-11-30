@@ -18,7 +18,9 @@ import HelpSection from '@/components/layout/HelpSection.vue';
 
       <HelpSection :icon="Rocket" title="Launch phase">
         On the Launch tab, define screening criteria (or confirm those from
-        Definition), resolve readiness blockers, pick two reviewers, and click
+        Definition), resolve readiness blockers, pick two reviewers (or switch to
+        <span class="text-ink-800 font-medium">Alone</span> to review every record
+        yourself), and click
         <span class="text-ink-800 font-medium">Launch Screen Task</span>. Criteria
         are locked once a task is active — cancel and relaunch if you need to
         change them.
@@ -37,7 +39,7 @@ import HelpSection from '@/components/layout/HelpSection.vue';
       </HelpSection>
 
       <HelpSection :icon="GitMerge" title="Reconcile phase">
-        After both reviewers finish, open the Reconcile tab and click
+        After both reviewers finish (or you do, when reviewing alone), open the Reconcile tab and click
         <span class="text-ink-800 font-medium">Start Reconciliation</span>. Work
         through the walkthrough to resolve conflicts — criteria-level disagreements
         are shown alongside overall decisions. Export CSV or JSON audit logs after

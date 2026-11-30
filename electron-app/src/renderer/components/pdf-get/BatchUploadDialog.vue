@@ -40,6 +40,11 @@ import type { PdfRecord } from '@/components/pdf-get/PdfRecordTable.vue';
 const props = defineProps<{
   open: boolean;
   records: PdfRecord[];
+  /**
+   * The records already have a PDF, whose file is not on this machine: put the
+   * file back and leave the record as it is.
+   */
+  restoreMissing?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -258,6 +263,7 @@ async function startAnalysis() {
           project_id: projects.currentProjectId,
           filename: assignment.file.name,
           content,
+          missing_files: props.restoreMissing,
         },
       );
       if (myRun !== runId) return;
@@ -415,12 +421,10 @@ async function uploadAll() {
     assignment.uploadError = undefined;
     try {
       const content = await readFileAsBase64(assignment.file);
-      const response = await backend.call('upload_pdf', {
-        project_id: projects.currentProjectId,
-        record_id: assignment.recordId,
-        filename: assignment.file.name,
-        content,
-      });
+      const target = { project_id: projects.currentProjectId, record_id: assignment.recordId };
+      const response = props.restoreMissing
+        ? await backend.call('restore_pdf_file', { ...target, content })
+        : await backend.call('upload_pdf', { ...target, filename: assignment.file.name, content });
 
       if (response.success) {
         assignment.uploadStatus = 'success';
@@ -470,7 +474,7 @@ async function uploadAll() {
       <DialogHeader>
         <DialogTitle class="flex items-center gap-2">
           <FileUp class="h-5 w-5" />
-          Batch Upload PDFs
+          {{ restoreMissing ? 'Upload missing PDFs' : 'Batch Upload PDFs' }}
         </DialogTitle>
         <DialogDescription>
           Upload PDFs and automatically match them to records using metadata extraction.
@@ -486,7 +490,8 @@ async function uploadAll() {
           <FileUp class="h-12 w-12 text-muted-foreground" />
           <p class="text-sm text-muted-foreground text-center max-w-md">
             Select PDF files or a folder. Metadata will be extracted from each
-            PDF and matched against records that need PDFs.
+            PDF and matched against
+            {{ restoreMissing ? 'the records whose PDF is missing here.' : 'records that need PDFs.' }}
           </p>
           <div class="flex gap-3">
             <Button

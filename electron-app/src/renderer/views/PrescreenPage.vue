@@ -16,7 +16,6 @@ import { Separator } from '@/components/ui/separator';
 import {
   EmptyState,
   LoadErrorState,
-  QueueFilmstrip,
   QueueJumpDialog,
   QueueMap,
 } from '@/components/common';
@@ -135,7 +134,7 @@ let enrichmentAbortController: AbortController | null = null;
 // --- Edit mode state ---
 // Editing decisions is the review walkthrough again: the records that already
 // carry a decision are loaded into their own queue and shown with the same
-// map, card and filmstrip, with both decision buttons live.
+// map and card, with both decision buttons live.
 const isEditMode = ref(false);
 const editQueue = ref<EnrichedRecord[]>([]);
 const isLoadingEditQueue = ref(false);
@@ -550,19 +549,19 @@ async function makeDecision(decision: 'include' | 'exclude') {
 }
 
 /** Decision buttons and arrow keys: decide an undecided record, or revise a
- * decided one while editing. */
+ * decided one, whether it was reached by jumping back or in edit mode. */
 function decide(decision: 'include' | 'exclude') {
   // Read-only: the buttons are disabled, so the arrow keys must not write either.
   if (isReadOnly.value) return;
   if (!currentRecord.value || !isCurrentRecordReady.value) return;
-  if (isEditMode.value) reviseDecision(decision);
-  else if (!isCurrentDecided.value) makeDecision(decision);
+  if (isCurrentDecided.value) reviseDecision(decision);
+  else makeDecision(decision);
 }
 
 // --- Edit mode functions ---
 
-// Every decided record, not a page of them: the map and filmstrip are bounded
-// by width, not by queue length.
+// Every decided record, not a page of them: the map is bounded by width, not
+// by queue length.
 const EDIT_QUEUE_LIMIT = 100_000;
 
 async function enterEditMode() {
@@ -617,10 +616,18 @@ function reviseDecision(decision: 'include' | 'exclude') {
   const target: DecisionState = decision === 'include' ? 'included' : 'excluded';
   const previous = record._decision;
   if (previous !== target) {
-    record._decision = target;
+    setRecordDecision(record, target);
     flushRevision(record, decision, previous, projectData.snapshot());
   }
   nextRecord();
+}
+
+/** Set a decided record's decision, and keep the review walkthrough's history
+ * copy of it in step: a later queue load prepends that history. */
+function setRecordDecision(record: EnrichedRecord, decision: DecisionState) {
+  record._decision = decision;
+  const historic = decisionHistory.value.find((r) => r.id === record.id);
+  if (historic) historic._decision = decision;
 }
 
 function flushRevision(
@@ -632,7 +639,7 @@ function flushRevision(
   const projectId = projects.currentProjectId!;
   const applied: DecisionState = decision === 'include' ? 'included' : 'excluded';
   const rollBack = (message: string) => {
-    if (guard.isCurrent() && record._decision === applied) record._decision = previous;
+    if (guard.isCurrent() && record._decision === applied) setRecordDecision(record, previous);
     notifications.error('Decision change failed', message);
   };
   const run = decisionChain.then(async () => {
@@ -757,7 +764,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="p-6 h-full flex flex-col" data-testid="prescreen-page">
+  <div class="h-full flex flex-col" :class="embedded ? '' : 'p-6'" data-testid="prescreen-page">
     <div
       v-if="accessState === 'switching'"
       class="mb-4 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm"
@@ -793,54 +800,14 @@ onUnmounted(() => {
       <Loader2 class="h-6 w-6 animate-spin text-muted-foreground" />
     </div>
     <template v-else>
-    <!-- Zone 1: Header + Stats -->
-    <div class="flex items-center justify-between mb-3">
-      <div class="flex items-center gap-2">
-        <template v-if="!embedded">
-          <Filter class="h-5 w-5 text-muted-foreground" />
-          <h2 class="text-xl font-semibold" data-testid="prescreen-title">Prescreen</h2>
-        </template>
-        <Badge
-          v-if="isEditMode"
-          variant="outline"
-          class="px-2.5 py-0.5"
-          data-testid="prescreen-edit-mode"
-        >
-          <Pencil class="h-3 w-3 mr-1" />
-          Editing decisions
-        </Badge>
+    <!-- Title row: only standalone (the workflow shell carries the title) -->
+    <template v-if="!embedded">
+      <div class="flex items-center gap-2 mb-3">
+        <Filter class="h-5 w-5 text-muted-foreground" />
+        <h2 class="text-xl font-semibold" data-testid="prescreen-title">Prescreen</h2>
       </div>
-
-      <div v-if="activeQueue.length > 0 || isEditMode" class="flex items-center gap-3">
-        <Badge variant="secondary" class="px-2.5 py-0.5" data-testid="prescreen-included-count">
-          <Check class="h-3 w-3 mr-1" />
-          {{ includedCount }}
-        </Badge>
-        <Badge variant="outline" class="px-2.5 py-0.5" data-testid="prescreen-excluded-count">
-          <X class="h-3 w-3 mr-1" />
-          {{ excludedCount }}
-        </Badge>
-        <Badge
-          v-if="!isEditMode"
-          variant="secondary"
-          class="px-2.5 py-0.5"
-          data-testid="prescreen-remaining-count"
-        >
-          {{ totalCount }} remaining
-        </Badge>
-        <Button
-          v-if="isEditMode"
-          size="sm"
-          data-testid="prescreen-edit-done-btn"
-          @click="exitEditMode"
-        >
-          <Check class="h-4 w-4 mr-1.5" />
-          Done
-        </Button>
-      </div>
-    </div>
-
-    <Separator class="mb-3" />
+      <Separator class="mb-3" />
+    </template>
 
     <!-- Edit mode: loading / nothing decided yet. With records it is the
          screening interface below. -->
@@ -857,7 +824,14 @@ onUnmounted(() => {
       :icon="Pencil"
       title="No decisions to edit"
       description="Records you include or exclude in prescreen appear here."
-    />
+    >
+      <template #action>
+        <Button size="sm" data-testid="prescreen-edit-done-btn" @click="exitEditMode">
+          <Check class="h-4 w-4 mr-1.5" />
+          Done
+        </Button>
+      </template>
+    </EmptyState>
 
     <!-- Completion state -->
     <div
@@ -972,10 +946,11 @@ onUnmounted(() => {
 
     <!-- Screening interface -->
     <div v-else class="flex-1 flex flex-col min-h-0">
-      <!-- Queue map: bars are binned, so the node count is bounded by width -->
-      <div class="mb-2 flex items-center gap-3">
+      <!-- Progress row: queue map, counts and jump in one line. Bars are
+           binned, so the node count is bounded by width. -->
+      <div class="@container mb-3 flex flex-wrap items-start gap-x-3 gap-y-2">
         <QueueMap
-          class="flex-1 min-w-0"
+          class="flex-1 min-w-[12rem]"
           :items="activeQueue.map((r) => ({ id: r.id, decision: r._decision }))"
           :current-index="currentIndex"
           :decided-count="decidedCount"
@@ -983,17 +958,53 @@ onUnmounted(() => {
           test-id-prefix="prescreen"
           @seek="goToRecord"
         />
-        <Button
-          variant="outline"
-          size="sm"
-          class="shrink-0 self-start"
-          data-testid="prescreen-jump-btn"
-          @click="isJumpOpen = true"
-        >
-          <Search class="h-3.5 w-3.5" />
-          Jump to record
-          <span class="ml-1 text-[11px] text-muted-foreground font-normal">&#8984;K</span>
-        </Button>
+        <div class="flex items-center gap-2 shrink-0">
+          <Badge
+            v-if="isEditMode"
+            variant="outline"
+            class="px-2.5 py-0.5"
+            data-testid="prescreen-edit-mode"
+          >
+            <Pencil class="h-3 w-3 mr-1" />
+            Editing decisions
+          </Badge>
+          <Badge variant="secondary" class="px-2.5 py-0.5" data-testid="prescreen-included-count">
+            <Check class="h-3 w-3 mr-1" />
+            {{ includedCount }}
+          </Badge>
+          <Badge variant="outline" class="px-2.5 py-0.5" data-testid="prescreen-excluded-count">
+            <X class="h-3 w-3 mr-1" />
+            {{ excludedCount }}
+          </Badge>
+          <Badge
+            v-if="!isEditMode"
+            variant="secondary"
+            class="px-2.5 py-0.5"
+            data-testid="prescreen-remaining-count"
+          >
+            {{ totalCount }} remaining
+          </Badge>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="prescreen-jump-btn"
+            title="Jump to record (⌘K)"
+            @click="isJumpOpen = true"
+          >
+            <Search class="h-3.5 w-3.5" />
+            <span class="hidden @2xl:inline">Jump to record</span>
+            <span class="hidden @2xl:inline ml-1 text-[11px] text-muted-foreground font-normal">&#8984;K</span>
+          </Button>
+          <Button
+            v-if="isEditMode"
+            size="sm"
+            data-testid="prescreen-edit-done-btn"
+            @click="exitEditMode"
+          >
+            <Check class="h-4 w-4 mr-1.5" />
+            Done
+          </Button>
+        </div>
       </div>
 
       <!-- Record Card with side-by-side title + decision and abstract -->
@@ -1013,21 +1024,13 @@ onUnmounted(() => {
             :disabled="!isCurrentRecordReady || isReadOnly"
             :is-submitting="isFinishing"
             :show-skip-to-next="!isEditMode && nextUndecidedIndex !== -1"
-            :editable="isEditMode"
+            :editable="isCurrentDecided"
             test-id-prefix="prescreen"
             @decide="decide"
             @skip-to-next="skipToNextUndecided"
           />
         </template>
       </RecordCard>
-
-      <QueueFilmstrip
-        class="mt-3"
-        :items="activeQueue.map((r) => ({ id: r.id, title: r.title, year: r.year, decision: r._decision }))"
-        :current-index="currentIndex"
-        test-id-prefix="prescreen"
-        @seek="goToRecord"
-      />
     </div>
 
     <QueueJumpDialog

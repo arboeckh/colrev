@@ -67,6 +67,7 @@ async function onExport() {
       project_id: projectId,
       output_path: chosen.filePath,
     });
+    await window.fileOps.deliverSavedFile?.(chosen.filePath);
 
     if (res.file_count === 0) {
       notifications.info(
@@ -188,7 +189,9 @@ function dismissConflicts() {
     >
       <Loader2 v-if="isImporting" class="h-4 w-4 animate-spin" />
       <Upload v-else class="h-4 w-4" />
-      <span v-if="variant !== 'compact'">Import PDFs</span>
+      <span v-if="variant !== 'compact'">
+        {{ actions === 'import-only' ? 'Import zip' : 'Import PDFs' }}
+      </span>
     </Button>
 
     <Dialog

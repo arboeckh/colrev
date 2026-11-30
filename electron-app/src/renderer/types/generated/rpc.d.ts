@@ -1187,7 +1187,6 @@ export interface InitProjectRequest {
   base_path?: string;
   example?: boolean;
   force_mode?: boolean;
-  light?: boolean;
   project_id: string;
   review_type?: string;
   title?: string | null;
@@ -1270,6 +1269,7 @@ export interface MatchPdfToRecordsRequest {
   base_path?: string | null;
   content: string;
   filename: string;
+  missing_files?: boolean;
   project_id: string;
   verbose?: boolean;
 }

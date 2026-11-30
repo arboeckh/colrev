@@ -51,7 +51,7 @@ export const UPLOAD_STAGE_PILLS: StatusFilterPill[] = [
 ];
 
 export const PREPARE_STAGE_PILLS: StatusFilterPill[] = [
-  { label: 'Ready to prepare', statuses: ['pdf_imported'] },
+  { label: 'To prepare', statuses: ['pdf_imported'] },
   { label: 'Prepared', statuses: ['pdf_prepared'] },
   { label: 'All', statuses: null },
 ];

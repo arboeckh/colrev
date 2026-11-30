@@ -18,6 +18,7 @@ from colrev.ui_jsonrpc.framework import portability
 from colrev.ui_jsonrpc.framework import ProjectResponse
 from colrev.ui_jsonrpc.framework import ProjectScopedRequest
 from colrev.ui_jsonrpc.framework import rpc_method
+from colrev.ui_jsonrpc.framework.standalone import without_docker_steps
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,11 @@ class PDFPrepHandler(BaseHandler):
         logger.info("Running pdf-prep operation for project %s", req.project_id)
 
         pdf_prep_operation = self.op(OperationsType.pdf_prep, notify=True)
-        pdf_prep_operation.main(reprocess=req.reprocess, batch_size=req.batch_size)
+        missing = [] if req.reprocess else self._check_pdfs_are_here()
+        with without_docker_steps(self.review_manager):
+            pdf_prep_operation.main(
+                reprocess=req.reprocess, batch_size=req.batch_size
+            )
 
         return PDFPrepResponse(
             project_id=req.project_id,
@@ -66,8 +71,41 @@ class PDFPrepHandler(BaseHandler):
                 "message": "PDF preparation completed",
                 "reprocess": req.reprocess,
                 "batch_size": req.batch_size,
+                "missing_pdfs": missing,
             },
         )
+
+    def _check_pdfs_are_here(self) -> List[str]:
+        """IDs of the records to prepare whose PDF is not on this machine.
+
+        PDFs are gitignored, so a clone lists them without having them. The
+        engine skips those records without an error: when none of the PDFs is
+        here, the run would do nothing and report success.
+        """
+        assert self.review_manager is not None
+        to_prepare = {
+            record_id: record
+            for record_id, record in (
+                self.review_manager.dataset.load_records_dict().items()
+            )
+            if record[Fields.STATUS] == RecordState.pdf_imported
+            and Fields.FILE in record
+        }
+        missing = [
+            record_id
+            for record_id, record in to_prepare.items()
+            if not portability.project_file(
+                self.review_manager.path, record[Fields.FILE]
+            ).is_file()
+        ]
+        if missing and len(missing) == len(to_prepare):
+            count = len(missing)
+            raise InvalidStateError(
+                f"{count} PDF{' is' if count == 1 else 's are'} not on this "
+                "computer. PDFs are not shared through GitHub: upload the files, "
+                'or ask a colleague to use "Export PDFs" and use "Import PDFs" here.'
+            )
+        return missing
 
     # -- accept_pdf_as_is ---------------------------------------------------
 

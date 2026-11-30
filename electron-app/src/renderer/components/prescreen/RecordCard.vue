@@ -101,7 +101,7 @@ const metaParts = computed(() => {
 <template>
   <article
     class="flex-1 flex flex-col min-h-0 rounded-lg w-full mx-auto"
-    :class="layout === 'side-by-side' ? 'max-w-5xl' : 'max-w-[65ch]'"
+    :class="layout === 'side-by-side' ? 'max-w-6xl' : 'max-w-[65ch]'"
     :data-testid="`${testIdPrefix}-record-card`"
   >
     <!-- Top row: ID · meta · nav -->
@@ -199,39 +199,52 @@ const metaParts = computed(() => {
       </div>
     </template>
 
-    <!-- Side-by-side layout: title left, abstract right -->
-    <template v-else>
-      <div class="flex-1 min-h-0 flex gap-5 pt-1">
-        <div class="w-[36%] min-w-[240px] shrink-0 flex flex-col min-h-0 pl-1 pr-1">
-          <div class="flex-1 min-h-0 overflow-y-auto custom-scroll">
-            <h3
-              class="text-[17px] font-semibold leading-snug tracking-tight break-words"
-              :title="record.title || 'Untitled record'"
-              :data-testid="`${testIdPrefix}-record-title`"
-            >
-              {{ record.title || 'Untitled record' }}
-            </h3>
-            <div
-              v-if="metaParts.length"
-              class="mt-2 text-sm text-muted-foreground leading-snug break-words"
-            >
-              <template v-for="(part, i) in metaParts" :key="i">
-                <span v-if="i > 0" class="mx-1.5 text-muted-foreground/40">·</span>
-                <span>{{ part }}</span>
-              </template>
-            </div>
-          </div>
-          <div v-if="$slots.aside" class="shrink-0 pt-4">
-            <slot name="aside" />
+    <!-- Side-by-side layout: title (+ aside) left, abstract right. One grid
+         that stacks title / abstract / aside when the card is narrow, so the
+         same DOM serves every width. -->
+    <div
+      v-else
+      class="@container flex-1 min-h-0 flex flex-col"
+    >
+      <div
+        class="flex-1 min-h-0 grid gap-x-6 gap-y-3 pt-1
+          grid-cols-1 grid-rows-[auto_minmax(8rem,1fr)_auto]
+          @3xl:grid-cols-[minmax(260px,36%)_minmax(0,1fr)] @3xl:grid-rows-[minmax(0,1fr)_auto]"
+        :data-testid="`${testIdPrefix}-record-layout`"
+      >
+        <div
+          class="px-1 @3xl:min-h-0 @3xl:overflow-y-auto custom-scroll
+            @3xl:col-start-1 @3xl:row-start-1"
+        >
+          <h3
+            class="text-[17px] font-semibold leading-snug tracking-tight break-words line-clamp-3 @3xl:line-clamp-none"
+            :title="record.title || 'Untitled record'"
+            :data-testid="`${testIdPrefix}-record-title`"
+          >
+            {{ record.title || 'Untitled record' }}
+          </h3>
+          <!-- Stacked (narrow), long author lists are clamped so the abstract
+               keeps the room; side by side they scroll with the title. -->
+          <div
+            v-if="metaParts.length"
+            class="mt-2 text-sm text-muted-foreground leading-snug break-words line-clamp-2 @3xl:line-clamp-none"
+          >
+            <template v-for="(part, i) in metaParts" :key="i">
+              <span v-if="i > 0" class="mx-1.5 text-muted-foreground/40">·</span>
+              <span>{{ part }}</span>
+            </template>
           </div>
         </div>
 
-        <div class="w-px bg-border/50 shrink-0" />
-
-        <div class="relative flex-1 min-w-0">
+        <div
+          class="relative min-h-0 min-w-0 border-t border-border/50 pt-3
+            @3xl:border-t-0 @3xl:pt-0 @3xl:border-l @3xl:pl-6
+            @3xl:col-start-2 @3xl:row-start-1 @3xl:row-span-2"
+        >
           <div
             ref="scrollEl"
-            class="absolute inset-0 overflow-y-auto pr-3 pl-1 custom-scroll"
+            class="absolute top-3 right-0 bottom-0 left-0 overflow-y-auto pr-3 pl-1 custom-scroll
+              @3xl:top-0 @3xl:left-6"
             @scroll="updateFade"
           >
             <div
@@ -261,11 +274,18 @@ const metaParts = computed(() => {
           </div>
           <div
             v-show="showFade"
-            class="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-background to-transparent"
+            class="pointer-events-none absolute right-0 bottom-0 left-0 @3xl:left-6 h-10 bg-gradient-to-t from-background to-transparent"
           />
         </div>
+
+        <div
+          v-if="$slots.aside"
+          class="min-w-0 px-1 @3xl:col-start-1 @3xl:row-start-2"
+        >
+          <slot name="aside" />
+        </div>
       </div>
-    </template>
+    </div>
   </article>
 </template>
 

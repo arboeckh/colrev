@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, protocol, net, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, net, safeStorage, shell } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 import { pathToFileURL } from 'url';
@@ -10,7 +10,6 @@ import { setupGitEnvironment } from './git-env';
 import { writeGitIdentity } from './git-identity';
 import { AuthManager } from './auth-manager';
 import { AccountScopedProjectPaths, resolveInsideRoot } from './account-scoped-project-paths';
-import { attachPreviewDisplay } from './preview-display';
 
 // Allow running multiple instances with separate data directories via COLREV_USER env var
 // Usage: COLREV_USER=alice npm run dev  /  COLREV_USER=bob npm run dev
@@ -27,6 +26,7 @@ import { GitStateManager } from './git-state';
 import { gitHasMergeConflict } from './git-manager';
 import { isLockFreeRpcMethod, registerHandlers } from './ipc/registry';
 import { withGitLock } from './gitMutex';
+import { WebBridge } from './web-bridge';
 
 // Register custom protocol scheme before app is ready
 protocol.registerSchemesAsPrivileged([
@@ -53,18 +53,26 @@ protocol.registerSchemesAsPrivileged([
 const backgroundLaunch = process.env.COLREV_BACKGROUND === '1';
 
 /**
- * Preview mode (COLREV_PREVIEW=1), for the agentixxx preview: the app on a VNC
- * display that the viewer's browser window sizes (see preview-display.ts).
+ * Web preview (scripts/agentixxx/preview.sh): COLREV_WEB_BRIDGE_PORT starts the
+ * web bridge (web-bridge.ts) on that localhost port, so the renderer can run in
+ * a browser against this process; COLREV_HEADLESS=1 opens no window of our own.
  */
-const previewMode = process.env.COLREV_PREVIEW === '1';
-const previewControlPort = Number(process.env.COLREV_PREVIEW_CONTROL_PORT) || null;
+const webBridgePort = Number(process.env.COLREV_WEB_BRIDGE_PORT) || 0;
+const headless = process.env.COLREV_HEADLESS === '1';
 
 let mainWindow: BrowserWindow | null = null;
+let webBridge: WebBridge | null = null;
+
+/** What the preload's `ipcRenderer.on` listeners receive: the window and any browser on the bridge. */
+function sendToRenderer(channel: string, ...args: unknown[]): void {
+  mainWindow?.webContents.send(channel, ...args);
+  webBridge?.broadcast(channel, ...args);
+}
 
 // One instance per userData directory: two would run two backends against the
 // same repos (with separate git mutexes) and race on auth.json. Instances with
 // a different userData (COLREV_USER, --user-data-dir) are unaffected. In the
-// preview, electron-vite --watch starts the new instance before the one it
+// web preview, electron-vite --watch starts the new instance before the one it
 // replaces has exited, so the new one waits for the lock.
 const hasSingleInstanceLock = acquireSingleInstance(
   app,
@@ -73,11 +81,11 @@ const hasSingleInstanceLock = acquireSingleInstance(
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
       mainWindow.focus();
-    } else if (app.isReady()) {
+    } else if (app.isReady() && !headless) {
       createWindow();
     }
   },
-  { waitMs: previewMode ? 15_000 : 0 },
+  { waitMs: webBridgePort ? 15_000 : 0 },
 );
 const authManager = new AuthManager();
 const projectPaths = new AccountScopedProjectPaths(app.getPath('userData'));
@@ -92,7 +100,7 @@ const gitState = new GitStateManager({
     return session.callBackend<T>(method, params);
   },
   hasMergeConflict: gitHasMergeConflict,
-  emit: (snapshot) => mainWindow?.webContents.send('git-state-changed', snapshot),
+  emit: (snapshot) => sendToRenderer('git-state-changed', snapshot),
 });
 
 function createWindow() {
@@ -115,9 +123,6 @@ function createWindow() {
   mainWindow.maximize();
   if (backgroundLaunch) {
     mainWindow.showInactive();
-  }
-  if (previewMode) {
-    attachPreviewDisplay(mainWindow, previewControlPort);
   }
 
   // Load the app
@@ -144,21 +149,21 @@ function createWindow() {
 // --- Backend lifecycle -----------------------------------------------------
 
 function forwardBackendEvents(b: ColrevBackend): void {
-  b.on('log', (msg) => mainWindow?.webContents.send('colrev:log', msg));
-  b.on('error', (err) => mainWindow?.webContents.send('colrev:error', err.message));
+  b.on('log', (msg) => sendToRenderer('colrev:log', msg));
+  b.on('error', (err) => sendToRenderer('colrev:error', err.message));
   // Do NOT drop the backend on 'close': an unexpected exit triggers a
   // supervised restart inside ColrevBackend. It is only discarded on explicit
   // stop or when the supervisor gives up.
-  b.on('close', (code) => mainWindow?.webContents.send('colrev:close', code));
-  b.on('progress', (event) => mainWindow?.webContents.send('colrev:progress', event));
-  b.on('restarting', (info) => mainWindow?.webContents.send('colrev:restarting', info));
-  b.on('restarted', () => mainWindow?.webContents.send('colrev:restarted'));
+  b.on('close', (code) => sendToRenderer('colrev:close', code));
+  b.on('progress', (event) => sendToRenderer('colrev:progress', event));
+  b.on('restarting', (info) => sendToRenderer('colrev:restarting', info));
+  b.on('restarted', () => sendToRenderer('colrev:restarted'));
   b.on('restart-failed', () => {
     session.discard(b);
-    mainWindow?.webContents.send('colrev:restart-failed');
+    sendToRenderer('colrev:restart-failed');
   });
-  b.on('rpc-queue', (state) => mainWindow?.webContents.send('colrev:rpc-queue', state));
-  b.on('late-response', (info) => mainWindow?.webContents.send('colrev:late-response', info));
+  b.on('rpc-queue', (state) => sendToRenderer('colrev:rpc-queue', state));
+  b.on('late-response', (info) => sendToRenderer('colrev:late-response', info));
 }
 
 // Connector API keys outlive the backend process (and the app): see connector-keys.ts.
@@ -269,50 +274,66 @@ function setupIPC() {
       activeLogin = login;
       gitState.resetForAccountSwitch();
     }
-    mainWindow?.webContents.send('auth:update', session);
+    sendToRenderer('auth:update', session);
   });
   authManager.setDeviceFlowCallback((status) => {
-    mainWindow?.webContents.send('auth:device-flow-status', status);
+    sendToRenderer('auth:device-flow-status', status);
   });
 
-  registerHandlers([
-    ...createAppHandlers({
-      startBackend: () => session.start(),
-      stopBackend: async () => {
-        await session.stop();
-        return { success: true };
-      },
-      callRpc: async (method, params) => {
-        const response = await session.callRpc(method, params);
-        if (response.ok) connectorKeys.rememberFromRpc(method, params);
-        return response;
-      },
-      saveFileDialog,
-      chooseSavePath,
-      openFileDialog,
-      pdfExists,
-      appInfo,
-      auth: authManager,
-      includeTestHandlers: !!process.env.COLREV_FAKE_GITHUB_REGISTRY,
-    }),
-    ...createGitHandlers({
-      git: realGitOps,
-      getToken: () => authManager.getToken(),
-      callBackend: <T,>(method: string, params: Record<string, unknown>) =>
-        session.callBackend<T>(method, params),
-      refreshGitState: (projectId, projectPath) => gitState.refresh(projectId, projectPath),
-      getGitState: (projectId) => gitState.get(projectId),
-      forgetGitState: (projectId) => gitState.forget(projectId),
-    }),
-    ...createGitHubHandlers({
-      gh: getGitHubClient(),
-      getToken: () => authManager.getToken(),
-      getActiveLogin: () => authManager.getActiveLogin(),
-      projectsRootForAccount: (login) => projectPaths.projectsRootForAccount(login),
-      git: realGitHubGitOps,
-      fs,
-    }),
-  ]);
+  registerHandlers(
+    [
+      ...createAppHandlers({
+        startBackend: () => session.start(),
+        stopBackend: async () => {
+          await session.stop();
+          return { success: true };
+        },
+        callRpc: async (method, params) => {
+          const response = await session.callRpc(method, params);
+          if (response.ok) connectorKeys.rememberFromRpc(method, params);
+          return response;
+        },
+        saveFileDialog,
+        chooseSavePath,
+        openFileDialog,
+        pdfExists,
+        appInfo,
+        auth: authManager,
+        includeTestHandlers: !!process.env.COLREV_FAKE_GITHUB_REGISTRY,
+      }),
+      ...createGitHandlers({
+        git: realGitOps,
+        getToken: () => authManager.getToken(),
+        callBackend: <T,>(method: string, params: Record<string, unknown>) =>
+          session.callBackend<T>(method, params),
+        refreshGitState: (projectId, projectPath) => gitState.refresh(projectId, projectPath),
+        getGitState: (projectId) => gitState.get(projectId),
+        forgetGitState: (projectId) => gitState.forget(projectId),
+      }),
+      ...createGitHubHandlers({
+        gh: getGitHubClient(),
+        getToken: () => authManager.getToken(),
+        getActiveLogin: () => authManager.getActiveLogin(),
+        projectsRootForAccount: (login) => projectPaths.projectsRootForAccount(login),
+        git: realGitHubGitOps,
+        fs,
+      }),
+    ],
+    (channel, handler) => {
+      ipcMain.handle(channel, handler);
+      webBridge?.register(channel, handler);
+    },
+  );
+}
+
+async function startWebBridge(): Promise<void> {
+  webBridge = new WebBridge({
+    port: webBridgePort,
+    resolvePdf: resolveAccountFile,
+    transferDir: path.join(app.getPath('temp'), 'colrev-web-bridge'),
+  });
+  const port = await webBridge.listen();
+  console.log(`[colrev] web bridge listening on http://127.0.0.1:${port}/__bridge`);
 }
 
 app.whenReady().then(() => {
@@ -326,6 +347,16 @@ app.whenReady().then(() => {
     if (process.platform === 'darwin') {
       app.setActivationPolicy('accessory');
     }
+  }
+
+  // The headless preview runs on a Linux VM with no keyring, where safeStorage
+  // is unavailable: connector API keys would never be kept (connector-keys.ts
+  // refuses to store them in the clear) and the GitHub token would sit in
+  // auth.json as plain base64. Chromium's basic store encrypts with a fixed
+  // key: no real secrecy on that machine, but keys and the sign-in then
+  // survive restarts as they do on a desktop. Must precede any safeStorage use.
+  if (headless && process.platform === 'linux') {
+    safeStorage.setUsePlainTextEncryption(true);
   }
 
   // Configure dugite's git binary path before any dugite call. This sets
@@ -364,8 +395,11 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(filePath).toString());
   });
 
+  if (webBridgePort) {
+    startWebBridge().catch((err) => console.error('[colrev] web bridge failed to start:', err));
+  }
   setupIPC();
-  createWindow();
+  if (!headless) createWindow();
 });
 
 app.on('window-all-closed', () => {
@@ -380,7 +414,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
-  if (mainWindow === null) {
+  if (mainWindow === null && !headless) {
     createWindow();
   }
 });

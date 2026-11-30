@@ -66,6 +66,8 @@ const props = withDefaults(
     filterPills?: StatusFilterPill[];
     defaultPillIdx?: number;
     defectsAsProse?: boolean;
+    /** Only the "Upload file" action of missing files, in a column of its size. */
+    missingFileActionsOnly?: boolean;
   }>(),
   {
     title: 'records',
@@ -73,6 +75,7 @@ const props = withDefaults(
     showActions: false,
     defaultPillIdx: 0,
     defectsAsProse: false,
+    missingFileActionsOnly: false,
   },
 );
 
@@ -255,7 +258,7 @@ function defectTooltip(record: PdfRecord): string {
              buttons); below that the surrounding div scrolls horizontally
              instead of the header labels spilling out of their cells. -->
         <Table
-          :class="['table-fixed w-full text-xs', showActions ? 'min-w-[1000px]' : 'min-w-[650px]']"
+          :class="['table-fixed w-full text-xs', showActions ? (missingFileActionsOnly ? 'min-w-[780px]' : 'min-w-[1000px]') : 'min-w-[650px]']"
           container-class="overflow-visible"
         >
           <TableHeader>
@@ -297,7 +300,8 @@ function defectTooltip(record: PdfRecord): string {
                   <ArrowUpDown v-else class="h-3 w-3 opacity-40" />
                 </button>
               </TableHead>
-              <TableHead v-if="showActions" class="h-8 pl-4 pr-3 w-[370px] text-right whitespace-nowrap">Actions
+              <TableHead v-if="showActions" class="h-8 pl-4 pr-3 text-right whitespace-nowrap"
+                :class="missingFileActionsOnly ? 'w-[130px]' : 'w-[370px]'">Actions
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -416,7 +420,7 @@ function defectTooltip(record: PdfRecord): string {
                 </TableCell>
                 <TableCell v-if="showActions" class="py-1 pl-4 pr-3 text-right overflow-hidden">
                   <div class="flex items-center justify-end gap-1">
-                    <template v-if="record.colrev_status === 'pdf_needs_manual_retrieval'">
+                    <template v-if="!missingFileActionsOnly && record.colrev_status === 'pdf_needs_manual_retrieval'">
                       <Button v-if="isUploading(record.ID)" size="sm" variant="ghost" disabled
                         class="h-7 px-2.5 text-xs" :data-testid="`pdf-upload-btn-${record.ID}`">
                         <Loader2 class="h-3 w-3 mr-1 animate-spin" />
@@ -470,7 +474,7 @@ function defectTooltip(record: PdfRecord): string {
                       </Button>
                     </template>
 
-                    <template v-else-if="record.colrev_status === 'pdf_not_available'">
+                    <template v-else-if="!missingFileActionsOnly && record.colrev_status === 'pdf_not_available'">
                       <Button size="sm" variant="ghost"
                         class="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
                         :disabled="undoingRecordId === record.ID" :data-testid="`pdf-undo-btn-${record.ID}`"
@@ -488,7 +492,7 @@ function defectTooltip(record: PdfRecord): string {
                       </Button>
                     </template>
 
-                    <template v-else-if="record.colrev_status === 'pdf_needs_manual_preparation'">
+                    <template v-else-if="!missingFileActionsOnly && record.colrev_status === 'pdf_needs_manual_preparation'">
                       <Button size="sm" variant="outline" class="h-7 px-2.5 text-xs"
                         :disabled="isUploading(record.ID) || markingRecordId === record.ID"
                         :data-testid="`pdf-review-btn-${record.ID}`" @click="$emit('preview', record.ID)">
