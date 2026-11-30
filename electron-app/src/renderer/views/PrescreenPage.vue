@@ -130,6 +130,10 @@ const {
   onSwitchResolved: () => arrangeAccessAndLoad(),
 });
 const allDecisionsMade = ref(false);
+// The completion screen shows as soon as the last decision is made, but its
+// counts come from the status refresh that follows: until that lands they
+// still describe the tree before the last decision (one record short).
+const isRefreshingFinalCounts = ref(false);
 
 // Decision debounce: a double-click or a held key must not decide the next
 // record, which the user has not had time to read. It deliberately survives
@@ -552,7 +556,12 @@ async function makeDecision(decision: 'include' | 'exclude') {
       // of the refresh.
       allDecisionsMade.value = true;
       queue.value = [];
-      await projectData.refreshNow();
+      isRefreshingFinalCounts.value = true;
+      try {
+        await projectData.refreshNow();
+      } finally {
+        isRefreshingFinalCounts.value = false;
+      }
     }
   } finally {
     isFinishing.value = false;
@@ -858,7 +867,15 @@ onUnmounted(() => {
         All records have been reviewed.
       </p>
 
-      <div class="flex items-center gap-6">
+      <div
+        v-if="isRefreshingFinalCounts"
+        class="flex items-center gap-2 h-14 text-sm text-muted-foreground"
+        data-testid="prescreen-complete-counting"
+      >
+        <Loader2 class="h-4 w-4 animate-spin" />
+        Counting decisions…
+      </div>
+      <div v-else class="flex items-center gap-6">
         <div class="flex flex-col items-center gap-1">
           <span
             class="text-2xl font-semibold text-green-500"

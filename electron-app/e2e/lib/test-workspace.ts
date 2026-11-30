@@ -136,6 +136,10 @@ export class TestWorkspace {
     const barePath = this.bareRemotePath(owner, repoName);
     fs.mkdirSync(barePath, { recursive: true });
     execSync('git init --bare', { cwd: barePath, stdio: 'pipe' });
+    // Like a GitHub repo, HEAD names the default branch, `main`, whatever the
+    // machine's init.defaultBranch is. Left at git's own default (`master` on
+    // most Linux machines), a clone of it has no HEAD.
+    execSync('git symbolic-ref HEAD refs/heads/main', { cwd: barePath, stdio: 'pipe' });
     return barePath;
   }
 

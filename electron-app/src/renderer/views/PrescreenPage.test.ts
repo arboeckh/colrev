@@ -458,4 +458,29 @@ describe('PrescreenPage last decision', () => {
     expect(wrapper.text()).not.toContain('No records to prescreen');
     expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(true);
   });
+
+  it('shows no counts until the final refresh has read them', async () => {
+    // Before the refresh lands, the status still predates the last decision:
+    // its counts are one record short, and must not be shown.
+    let finishRefresh: () => void = () => {};
+    vi.spyOn(useProjectDataStore(), 'refreshNow').mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishRefresh = resolve;
+      }),
+    );
+
+    const wrapper = await mountPage(ctx);
+    await wrapper.find('[data-testid="prescreen-btn-include"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="prescreen-complete-counting"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="prescreen-complete-total"]').exists()).toBe(false);
+
+    finishRefresh();
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="prescreen-complete-counting"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="prescreen-complete-total"]').exists()).toBe(true);
+  });
 });
