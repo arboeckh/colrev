@@ -286,6 +286,13 @@ export class FakeGitHubClient implements GitHubClient {
       cwd: projectPath,
       stdio: 'pipe',
     });
+    // GitHub makes the first branch pushed to an empty repo its default branch,
+    // and HEAD names it. Left at git's own default (`master` on most Linux
+    // machines), a clone of the bare repo would have no HEAD.
+    execFileSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], {
+      cwd: barePath,
+      stdio: 'pipe',
+    });
 
     return barePath;
   }

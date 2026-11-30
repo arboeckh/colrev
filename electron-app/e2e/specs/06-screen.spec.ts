@@ -97,19 +97,21 @@ const test = baseTest.extend({
     // project later in this spec.
     syncDevAcrossClones(ws);
 
-    // pdf_prep needs grobid (Docker) and the test harness has no Docker, so
-    // pdf_imported records can't transition via the UI. Slice 8 tests the
-    // screen UI only — flip the upstream states directly so the screen queue
-    // is non-empty. Drives bob's clone too via syncDevAcrossClones.
-    const flipped = simulateBibTransition(
+    // pdf_get now prepares the PDFs it gets ("PDFs: get and prepare"), so most
+    // records arrive here as pdf_prepared already. Any left at pdf_imported or
+    // pdf_needs_manual_preparation would need pdf_prep, which needs grobid
+    // (Docker) the harness lacks: flip those directly. Slice 8 tests the
+    // screen UI only. Drives bob's clone too via syncDevAcrossClones.
+    simulateBibTransition(
       ws,
       ['pdf_imported', 'pdf_needs_manual_preparation'],
       'pdf_prepared',
     );
-    if (flipped === 0) {
-      throw new Error(
-        'No pdf_imported/pdf_needs_manual_preparation records to simulate-prep',
-      );
+    const aliceBib = path.join(
+      ws.userDataDir, 'projects', ALICE.login, DEFAULT_PROJECT_ID, 'data', 'records.bib',
+    );
+    if (!parseRecordsBib(aliceBib).some((e) => e.status === 'pdf_prepared')) {
+      throw new Error('No pdf_prepared records to screen in post-pdf-get-man');
     }
 
     // Slice 7 already sets alice as activeLogin in auth.json before the

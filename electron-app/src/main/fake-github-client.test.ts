@@ -270,6 +270,29 @@ describe('FakeGitHubClient with bare remotes', () => {
       expect(log).toContain('initial commit');
     });
 
+    it('makes the pushed branch the default branch, so a clone has a HEAD', async () => {
+      const projectPath = path.join(tmpDir, 'project');
+      makeProjectWithCommit(projectPath);
+
+      await client.createRepoAndPush({
+        token: 'tok-alice',
+        repoName: 'my-review',
+        projectPath,
+        isPrivate: true,
+      });
+
+      const barePath = path.join(bareRemoteDir, 'alice', 'my-review.git');
+      const head = execSync('git symbolic-ref HEAD', { cwd: barePath }).toString().trim();
+      expect(head).toBe('refs/heads/main');
+
+      const clonePath = path.join(tmpDir, 'clone');
+      execSync(`git clone "${barePath}" "${clonePath}"`, { stdio: 'pipe' });
+      const branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: clonePath })
+        .toString()
+        .trim();
+      expect(branch).toBe('main');
+    });
+
     it('sets the project origin remote to the bare path', async () => {
       const projectPath = path.join(tmpDir, 'project');
       makeProjectWithCommit(projectPath);
