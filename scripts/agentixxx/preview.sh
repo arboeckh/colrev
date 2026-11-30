@@ -12,6 +12,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
 
+# Commits and GitHub are the signed-in person's: nothing of the machine's own identity, or of the
+# login agentixxx gives its runs, is left for git, the app or the backend to use instead.
+. scripts/agentixxx/machine-identity.sh
+machine_identity
+for name in "${!GIT_AUTHOR_@}" "${!GIT_COMMITTER_@}" "${!GIT_CONFIG_@}" GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; do
+  unset "$name"
+done
+
 # The preview suite (scripts/agentixxx/hunt.sh) runs this script on a state of its own.
 state="${COLREV_PREVIEW_STATE:-/tmp/colrev-preview}"
 user_data="$state/userData"

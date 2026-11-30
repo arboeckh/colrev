@@ -226,6 +226,7 @@ export interface WindowMock {
   emitRestartFailed(): void;
   emitRpcQueue(state: RpcQueueState): void;
   emitLateResponse(info: LateResponseInfo): void;
+  emitResync(why: 'reconnected' | 'started'): void;
   emitAuthUpdate(session: AuthSession | null): void;
   emitDeviceFlowStatus(status: DeviceFlowStatus): void;
 
@@ -249,6 +250,7 @@ export function createWindowMock(): WindowMock {
   const restartFailed = channel<void>();
   const lateResponse = channel<LateResponseInfo>();
   const rpcQueue = channel<RpcQueueState>();
+  const resync = channel<'reconnected' | 'started'>();
   const gitStateChanged = channel<GitStateSnapshot>();
   const authUpdates = channel<AuthSession | null>();
   const deviceFlow = channel<DeviceFlowStatus>();
@@ -268,6 +270,7 @@ export function createWindowMock(): WindowMock {
     onRestarted: vi.fn((cb: () => void) => restarted.subscribe(cb)),
     onRestartFailed: vi.fn((cb: () => void) => restartFailed.subscribe(cb)),
     onLateResponse: vi.fn(lateResponse.subscribe),
+    onResync: vi.fn(resync.subscribe),
     onRpcQueue: vi.fn(rpcQueue.subscribe),
   } as unknown as MockedObject<ColrevAPI>;
 
@@ -401,6 +404,7 @@ export function createWindowMock(): WindowMock {
     emitRestartFailed: () => restartFailed.emit(undefined as void),
     emitRpcQueue: rpcQueue.emit,
     emitLateResponse: lateResponse.emit,
+    emitResync: resync.emit,
     emitAuthUpdate: authUpdates.emit,
     emitDeviceFlowStatus: deviceFlow.emit,
 

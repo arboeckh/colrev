@@ -49,7 +49,8 @@ test('a review from search to prepared PDFs', async ({ app, preview }) => {
   await app.getByTestId('batch-upload-submit').click({ timeout: 60_000 });
   await expect(app.getByTestId('batch-upload-submit')).toBeHidden({ timeout: 60_000 });
   const stored = path.join(preview.project(ALICE.login, ID), 'data/pdfs');
-  expect(fs.readdirSync(stored).length).toBeGreaterThan(0);
+  await expect.poll(() => fs.readdirSync(stored).length, { timeout: 60_000 }).toBeGreaterThan(3);
+  await expect(app.getByTestId('batch-upload-close')).toBeHidden({ timeout: 60_000 });
 
   const download = app.waitForEvent('download');
   await app.getByTestId('pdf-share-export').first().click();

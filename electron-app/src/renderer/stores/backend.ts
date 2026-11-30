@@ -92,6 +92,7 @@ export const useBackendStore = defineStore('backend', () => {
   let unsubRestartFailed: (() => void) | null = null;
   let unsubLateResponse: (() => void) | null = null;
   let unsubRpcQueue: (() => void) | null = null;
+  let unsubResync: (() => void) | null = null;
 
   function setRpcQueue(state: { inFlight: { method: string; startedAt: number } | null; queued: string[] }) {
     const key = state.inFlight ? `${state.inFlight.method}@${state.inFlight.startedAt}` : null;
@@ -113,9 +114,10 @@ export const useBackendStore = defineStore('backend', () => {
     unsubRestartFailed?.();
     unsubLateResponse?.();
     unsubRpcQueue?.();
+    unsubResync?.();
     unsubLog = unsubError = unsubClose = unsubProgress = null;
     unsubRestarting = unsubRestarted = unsubRestartFailed = null;
-    unsubLateResponse = unsubRpcQueue = null;
+    unsubLateResponse = unsubRpcQueue = unsubResync = null;
   }
 
   // Computed
@@ -255,6 +257,8 @@ export const useBackendStore = defineStore('backend', () => {
         setRpcQueue(state);
       });
 
+      unsubResync = window.colrev.onResync?.((why) => void resync(why)) ?? null;
+
       const result = await window.colrev.start();
 
       if (result.success) {
@@ -287,6 +291,20 @@ export const useBackendStore = defineStore('backend', () => {
       addLog(`Error: ${error.value}`);
       return false;
     }
+  }
+
+  /**
+   * The page's idea of the backend may be wrong (web bridge only): start it, which
+   * does nothing to one that runs, and re-derive what was missed. What this page is
+   * starting or restarting itself is left alone.
+   */
+  async function resync(why: 'reconnected' | 'started'): Promise<void> {
+    if (status.value === 'starting' || restartInFlight) return;
+    if (why === 'started' && !canStart.value) return;
+    addLog(`Resyncing (${why})...`);
+    status.value = 'stopped';
+    setRpcQueue({ inFlight: null, queued: [] });
+    if (await start()) await refreshAfterRestart();
   }
 
   async function stop(): Promise<void> {

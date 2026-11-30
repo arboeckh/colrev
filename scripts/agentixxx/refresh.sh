@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 # The Python tests commit to throwaway git repos and need an identity.
-git config --global user.name >/dev/null || git config --global user.name "agentixxx"
-git config --global user.email >/dev/null || git config --global user.email "agentixxx@users.noreply.github.com"
+. scripts/agentixxx/machine-identity.sh
+machine_identity
 
 # The e2e suite and the preview (scripts/agentixxx/preview.sh): a virtual display.
 sudo apt-get update -qq

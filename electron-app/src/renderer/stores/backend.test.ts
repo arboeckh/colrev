@@ -412,3 +412,46 @@ describe('supervised restart', () => {
     expect(backend.error).toBe('Backend crashed and could not be restarted');
   });
 });
+
+describe('resync (web bridge)', () => {
+  const started = async () => {
+    const backend = useBackendStore();
+    await backend.start();
+    const refresh = vi.spyOn(useProjectDataStore(), 'invalidateAll').mockResolvedValue(undefined);
+    ctx.mock.colrev.start.mockClear();
+    return { backend, refresh };
+  };
+
+  it('starts the backend and re-derives everything after a lost connection', async () => {
+    const { backend, refresh } = await started();
+    ctx.mock.emitResync('reconnected');
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(ctx.mock.colrev.start).toHaveBeenCalledOnce();
+    expect(backend.status).toBe('running');
+  });
+
+  it('follows a backend another browser restarted', async () => {
+    const { backend, refresh } = await started();
+    ctx.mock.emitClose(0);
+    expect(backend.status).toBe('stopped');
+    ctx.mock.emitResync('started');
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(backend.status).toBe('running');
+  });
+
+  it('leaves a running page alone when a backend it knows of was started', async () => {
+    const { backend } = await started();
+    ctx.mock.emitResync('started');
+    expect(ctx.mock.colrev.start).not.toHaveBeenCalled();
+    expect(backend.status).toBe('running');
+  });
+
+  it('says so when the backend does not start, and is ready for the next time', async () => {
+    const { backend } = await started();
+    ctx.mock.colrev.start.mockResolvedValueOnce({ success: false, error: 'no python' });
+    ctx.mock.emitResync('reconnected');
+    await vi.waitFor(() => expect(backend.status).toBe('error'));
+    ctx.mock.emitResync('reconnected');
+    await vi.waitFor(() => expect(backend.status).toBe('running'));
+  });
+});

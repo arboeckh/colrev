@@ -57,6 +57,11 @@ export interface ColrevAPI {
   onLateResponse: (callback: (info: LateResponseInfo) => void) => () => void;
   /** Snapshots of the serial RPC queue (in-flight method + waiting list). */
   onRpcQueue: (callback: (state: RpcQueueState) => void) => () => void;
+  /**
+   * Only in a browser on the web bridge: events were missed ('reconnected'), or
+   * another browser started the backend ('started').
+   */
+  onResync?: (callback: (why: 'reconnected' | 'started') => void) => () => void;
 }
 
 export interface FileOpsAPI {

@@ -1,9 +1,10 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import * as path from 'path';
 import {
-  ALICE, backendStatus, createReview, expect, expectBackend, invoke, knownBug, openApp, rpc, test,
+  ALICE, createReview, expect, expectBackend, invoke, openApp, rpc, test,
 } from './preview.fixture';
 
 // What is different in an agentixxx preview: the machine's git identity, a proxy with limits
@@ -11,70 +12,77 @@ import {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-test('commits and the review name the signed-in account', async ({ app, preview }, info) => {
+test('commits and the review name the signed-in account', async ({ app, preview }) => {
   const id = await createReview(app, 'Identity Review');
   const repo = preview.project(ALICE.login, id);
   const settings = JSON.parse(fs.readFileSync(path.join(repo, 'settings.json'), 'utf-8'));
-  const authors = preview.git(repo, 'log', '--format=%an').split('\n');
-  expect(authors.length).toBeGreaterThan(0);
-  await knownBug(info, 'the review and its commits name the machine (agentixxx), not the person',
-    () => settings.project.authors[0].name === 'agentixxx' && authors.includes('agentixxx'));
+  expect(settings.project.authors[0].name).toBe(ALICE.name);
+  const people = preview.git(repo, 'log', '--all', '--format=%an%n%cn').split('\n');
+  expect(people).toContain(ALICE.name);
+  expect(people).not.toContain('agentixxx');
 });
 
-test('a call longer than the proxy waits', async ({ app, preview }, info) => {
+test('a call longer than the proxy waits', async ({ app, preview }) => {
   const pid = preview.backendPid();
   process.kill(pid, 'SIGSTOP');
-  const thaw = setTimeout(() => process.kill(pid, 'SIGCONT'), 9_000);
+  const thaw = setTimeout(() => process.kill(pid, 'SIGCONT'), 32_000);
   const { ms } = preview.limits;
-  preview.limits.ms = 6_000;
-  let answer: unknown;
+  // Past the bridge's own 20 s, short of the call.
+  preview.limits.ms = 25_000;
   try {
-    answer = await rpc(app, 'list_projects', {}).catch((err: Error) => err.message);
+    // Not a method of the `fast` class, which has a timeout of its own.
+    const answer = await rpc(app, 'init_project', { project_id: 'slow-review', title: 'Slow', review_type: 'colrev.literature_review' });
+    expect(answer).toMatchObject({ success: true });
   } finally {
     preview.limits.ms = ms;
     clearTimeout(thaw);
     process.kill(pid, 'SIGCONT');
   }
-  await knownBug(info, 'a call over 100 s is reported as failed (524) while the app still runs it',
-    () => String(answer).includes('HTTP 524'));
 });
 
-test('an open page when the main process restarts', async ({ app, preview }, info) => {
+test('an open page when the main process restarts', async ({ app, preview }) => {
+  const before = preview.backendPid();
   await preview.restartMain();
-  await app.waitForTimeout(15_000);
-  const status = await backendStatus(app);
-  // The app works again for anyone who opens it now.
-  await openApp(app, preview);
-  await knownBug(info, 'an open page stays without a backend after a main-process restart',
-    () => status === 'stopped');
+  await expect.poll(() => preview.backendPid(false), { timeout: 60_000 }).not.toBe(0);
+  expect(preview.backendPid()).not.toBe(before);
+  await expectBackend(app, 'running', 30_000);
+  expect(await rpc(app, 'list_projects', {})).toMatchObject({ success: true });
 });
 
-test("one viewer's backend restart", async ({ app, context, preview }, info) => {
+test("one viewer's backend restart", async ({ app, context, preview }) => {
   const other = await context.newPage();
   await openApp(other, preview);
+  const before = preview.backendPid();
   await other.evaluate(() => (window as any).__pinia__._s.get('backend').restart());
   await expectBackend(other, 'running');
-  await app.waitForTimeout(10_000);
-  const status = await backendStatus(app);
-  await knownBug(info, "one viewer's backend restart leaves the others without a backend",
-    () => status === 'stopped');
+  await expectBackend(app, 'running', 30_000);
+  expect(preview.backendPid()).not.toBe(before);
+  expect(await rpc(app, 'list_projects', {})).toMatchObject({ success: true });
 });
 
-test('a PDF of 55 MB', async ({ app }, info) => {
-  const error = await app.evaluate(async () => {
-    const content = 'A'.repeat(Math.ceil((55 * 1024 ** 2 * 4) / 3));
-    return (window as any).colrev.call('ping', { content }).then(() => '', (e: Error) => e.message);
-  });
-  await knownBug(info, 'a PDF over 48 MB cannot be uploaded (HTTP 500: 64 MB limit on a call)',
-    () => error.includes('HTTP 500'));
+test('a PDF of 80 MB', async ({ app, preview }) => {
+  const id = await createReview(app, 'Large Review');
+  // Over Cloudflare's 100 MB as the call that carries it, in base64.
+  const answer = await app.evaluate(async (project_id) => {
+    const content = 'A'.repeat(Math.ceil((80 * 1024 ** 2) / 3) * 4);
+    const store = (window as any).__pinia__._s.get('backend');
+    return store.callUntyped('upload_search_file', { project_id, filename: 'large.bib', content, encoding: 'base64' })
+      .then(() => '', (err: Error) => err.message);
+  }, id);
+  expect(answer).toBe('');
+  const file = path.join(preview.project(ALICE.login, id), 'data/search/large.bib');
+  expect(fs.statSync(file).size).toBeGreaterThanOrEqual(80 * 1024 ** 2);
 });
 
-test('a zip of 130 MB of PDFs', async ({ app }, info) => {
-  const status = await app.evaluate(async () => {
-    const body = new Blob([new Uint8Array(130 * 1024 ** 2)]);
-    return (await fetch('/__bridge/upload?name=pdfs.zip', { method: 'POST', body })).status;
-  });
-  await knownBug(info, "a zip over Cloudflare's 100 MB cannot be imported", () => status === 413);
+test('a zip of 130 MB of PDFs', async ({ app, preview }) => {
+  const zip = path.join(preview.root, 'large.zip');
+  fs.writeFileSync(zip, crypto.randomBytes(130 * 1024 ** 2));
+  const chooser = app.waitForEvent('filechooser');
+  const opened = app.evaluate(() => (window as any).fileOps.openDialog({}));
+  await (await chooser).setFiles(zip);
+  const { success, filePath } = await opened;
+  expect(success).toBe(true);
+  expect(fs.readFileSync(filePath).equals(fs.readFileSync(zip))).toBe(true);
 });
 
 test('the GitHub token cannot be asked for', async ({ app }) => {
@@ -145,12 +153,11 @@ test('an export is written to the transfer directory only', async ({ app, previe
   expect(fs.existsSync(target)).toBe(false);
 });
 
-test('requests that make no sense', async ({ app, preview }, info) => {
+test('requests that make no sense', async ({ app, preview }) => {
   const undecodable = await app.request.get(`${preview.url}/__bridge/pdf/x/%E0%A4%A`);
   const notJson = await app.request.post(`${preview.url}/__bridge/invoke`, {
     data: '{',
     headers: { 'content-type': 'text/plain' },
   });
-  await knownBug(info, 'a malformed request is a server error (500), not a 400',
-    () => undecodable.status() === 500 && notJson.status() === 500);
+  expect([undecodable.status(), notJson.status()]).toEqual([400, 400]);
 });
