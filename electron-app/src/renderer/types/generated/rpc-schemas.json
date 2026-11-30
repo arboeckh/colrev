@@ -6532,11 +6532,6 @@
             "title": "Force Mode",
             "type": "boolean"
           },
-          "light": {
-            "default": true,
-            "title": "Light",
-            "type": "boolean"
-          },
           "project_id": {
             "title": "Project Id",
             "type": "string"

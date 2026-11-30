@@ -27,6 +27,7 @@ import {
 import { useProjectsStore } from '@/stores/projects';
 import { useBackendStore } from '@/stores/backend';
 import { useNotificationsStore } from '@/stores/notifications';
+import { usePendingChangesStore } from '@/stores/pendingChanges';
 import { useProjectDataStore } from '@/stores/projectData';
 import { useProjectDataChanged } from '@/composables/useProjectDataChanged';
 import { useReadOnly } from '@/composables/useReadOnly';
@@ -42,6 +43,7 @@ const projects = useProjectsStore();
 const backend = useBackendStore();
 const notifications = useNotificationsStore();
 const projectData = useProjectDataStore();
+const pending = usePendingChangesStore();
 const { isReadOnly } = useReadOnly();
 
 type StageId = PdfStageId;
@@ -79,6 +81,18 @@ const preparedCount = computed(() => pdfCounts.value.prepared);
 const needsPrepCount = computed(() => pdfCounts.value.needsPrep);
 const missingOnDiskCount = computed(
   () => records.value.filter((r) => r.file_on_disk === false).length,
+);
+
+// Git does not carry PDFs: a clone lists the ones a colleague retrieved without
+// having them, and those cannot be prepared here until they are imported.
+const missingToPrepareCount = computed(
+  () =>
+    records.value.filter(
+      (r) => r.colrev_status === 'pdf_imported' && r.file_on_disk === false,
+    ).length,
+);
+const readyToPrepareCount = computed(() =>
+  Math.max(0, importedCount.value - missingToPrepareCount.value),
 );
 
 const anyPdfActivity = computed(() => pdfAnyActivity(pdfCounts.value));
@@ -148,7 +162,9 @@ const stages = computed<StageMeta[]>(() => [
         ? ''
         : stageStatus.value.prepare === 'complete'
           ? 'done'
-          : `${importedCount.value} ready`,
+          : readyToPrepareCount.value > 0
+            ? `${readyToPrepareCount.value} ready`
+            : `${missingToPrepareCount.value} missing`,
   },
   {
     id: 'fix',
@@ -497,6 +513,11 @@ useProjectDataChanged(async () => {
   await loadRecords();
 });
 
+// Both operations refuse to run on uncommitted records, which is what an upload
+// (or marking a PDF as not available) leaves behind.
+const saveBeforeRetrieving = () => pending.saveIfPending('Save before retrieving PDFs');
+const saveBeforePreparing = () => pending.saveIfPending('Save before preparing PDFs');
+
 function handleOperationComplete() {
   userSelectedStage.value = null;
 }
@@ -647,6 +668,7 @@ onMounted(async () => {
             :disabled="!canRunPdfGet"
             show-progress
             test-id="pdfs-retrieve-cta"
+            :before-run="saveBeforeRetrieving"
             @success="handleOperationComplete"
             @error="handleOperationError"
           />
@@ -734,14 +756,34 @@ onMounted(async () => {
           class="flex-1 min-h-0 flex flex-col overflow-hidden px-8 pt-10 pb-6"
           data-testid="pdfs-stage-prepare-panel"
         >
-          <div class="max-w-xl mx-auto text-center mb-6 shrink-0">
+          <div
+            v-if="missingToPrepareCount > 0"
+            class="max-w-xl mx-auto text-center mb-8 shrink-0"
+            data-testid="pdfs-prepare-missing"
+          >
+            <h2 class="text-xl font-medium mb-3">
+              <span class="tabular-nums">{{ missingToPrepareCount }}</span>
+              {{ missingToPrepareCount === 1 ? "PDF isn't" : "PDFs aren't" }} on this computer.
+            </h2>
+            <p class="text-sm text-muted-foreground leading-relaxed max-w-prose mx-auto mb-4">
+              PDFs aren't shared through GitHub. Ask a colleague who has them to click
+              <span class="text-foreground">Export PDFs</span> and send you the zip, then import
+              it here. If you have the files yourself, upload them from the table below.
+            </p>
+            <PdfShareActions v-if="!isReadOnly" variant="default" actions="import-only" />
+          </div>
+
+          <div
+            v-if="importedCount === 0 || readyToPrepareCount > 0"
+            class="max-w-xl mx-auto text-center mb-6 shrink-0"
+          >
             <h2 class="text-xl font-medium mb-3">
               <template v-if="importedCount === 0">
                 Nothing to prepare yet.
               </template>
               <template v-else>
-                <span class="tabular-nums">{{ importedCount }}</span>
-                {{ importedCount === 1 ? 'PDF is' : 'PDFs are' }} ready to prepare.
+                <span class="tabular-nums">{{ readyToPrepareCount }}</span>
+                {{ readyToPrepareCount === 1 ? 'PDF is' : 'PDFs are' }} ready to prepare.
               </template>
             </h2>
             <p class="text-sm text-muted-foreground leading-relaxed max-w-prose mx-auto mb-8">
@@ -754,7 +796,7 @@ onMounted(async () => {
               </template>
             </p>
             <OperationButton
-              v-if="projects.currentProjectId && importedCount > 0"
+              v-if="projects.currentProjectId && readyToPrepareCount > 0"
               operation="pdf_prep"
               :project-id="projects.currentProjectId"
               label="Prepare PDFs"
@@ -762,6 +804,7 @@ onMounted(async () => {
               :disabled="!canRunPdfPrep"
               show-progress
               test-id="pdfs-prepare-btn"
+              :before-run="saveBeforePreparing"
               @success="handleOperationComplete"
               @error="handleOperationError"
             />
@@ -775,10 +818,19 @@ onMounted(async () => {
               :records="records"
               title="records"
               :show-status="true"
+              :show-actions="!isReadOnly && missingToPrepareCount > 0"
+              :uploading-record-ids="uploadingRecordIds"
+              :marking-record-id="markingRecordId"
+              :undoing-record-id="undoingRecordId"
+              :upload-results="uploadResults"
               :filter-pills="PREPARE_STAGE_PILLS"
               :default-pill-idx="0"
               test-id="pdfs-prepare-section"
               @preview="openPreview"
+              @upload="uploadPdfForRecord"
+              @mark-not-available="markNotAvailable"
+              @undo-not-available="undoNotAvailable"
+              @upload-missing="uploadMissingFileForRecord"
             />
           </div>
         </section>

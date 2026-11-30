@@ -28,6 +28,7 @@ from colrev.ui_jsonrpc.framework import portability
 from colrev.ui_jsonrpc.framework import ProjectResponse
 from colrev.ui_jsonrpc.framework import ProjectScopedRequest
 from colrev.ui_jsonrpc.framework import rpc_method
+from colrev.ui_jsonrpc.framework.standalone import without_docker_steps
 
 logger = logging.getLogger(__name__)
 
@@ -148,8 +149,13 @@ class DataHandler(BaseHandler):
     def data(self, req: DataRequest) -> DataResponse:
         assert self.review_manager is not None
         logger.info("Running data operation for project %s", req.project_id)
-        data_operation = self.op(OperationsType.data, notify=True)
-        data_operation.main()
+        with without_docker_steps(self.review_manager):
+            # The engine marks a record synthesized when all data steps are
+            # done with it: with no step, that would be every included record.
+            if not self.review_manager.settings.data.data_package_endpoints:
+                raise InvalidStateError("No data extraction is configured")
+            data_operation = self.op(OperationsType.data, notify=True)
+            data_operation.main()
         return DataResponse(
             project_id=req.project_id,
             operation="data",
@@ -297,7 +303,8 @@ class DataHandler(BaseHandler):
         self._write_frame(ep_settings, data_df)
 
         data_operation = self.op(OperationsType.data, notify=True)
-        data_operation.main(silent_mode=True)
+        with without_docker_steps(self.review_manager):
+            data_operation.main(silent_mode=True)
 
         data_df = self._read_csv(data_path)
         field_names = [f["name"] for f in field_dicts]

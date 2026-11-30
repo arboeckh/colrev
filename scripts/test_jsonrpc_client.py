@@ -148,7 +148,6 @@ class CoLRevJSONRPCClient:
         review_type: str = "colrev.literature_review",
         example: bool = False,
         force_mode: bool = True,
-        light: bool = False,
         base_path: str = "./projects",
     ) -> Dict[str, Any]:
         """Initialize a new CoLRev project."""
@@ -159,7 +158,6 @@ class CoLRevJSONRPCClient:
                 "review_type": review_type,
                 "example": example,
                 "force_mode": force_mode,
-                "light": light,
                 "base_path": base_path,
             },
         )
@@ -345,7 +343,6 @@ def main():
                     project_id=project_id,
                     review_type="colrev.literature_review",
                     force_mode=True,
-                    light=False,
                     example=True,  # Enable example mode for 30 sample records
                 )
                 print(f"   ✓ Project initialized successfully")

@@ -87,17 +87,6 @@ class BaseHandler:
                 f"ReviewManager has no factory {factory_name!r} for "
                 f"operation_type {op_type!r}."
             )
-        if notify and self._spec().precondition == "staged_records":
-            # See PreconditionPolicy: the engine's own check would refuse the
-            # records.bib changes our per-record endpoints staged, so run the
-            # same checks with only that file exempted.
-            operation = factory(notify_state_transition_operation=False)
-            # pylint: disable=protected-access
-            operation._require_clean_repo_general(
-                ignored_files=[self.review_manager.paths.RECORDS_FILE_GIT]
-            )
-            operation._check_model_precondition()
-            return operation
         return factory(notify_state_transition_operation=notify)
 
     def _spec(self) -> MethodSpec:

@@ -155,7 +155,6 @@ class InitProjectRequest(NoProjectRequest):
     review_type: str = "colrev.literature_review"
     example: bool = False
     force_mode: bool = True
-    light: bool = True
     base_path: str = "./projects"
 
 
@@ -227,7 +226,8 @@ class InitHandler(BaseHandler):
                 target_path=target_path,
                 example=req.example,
                 force_mode=req.force_mode,
-                light=req.light,
+                # Standalone: no steps that need Docker (framework/standalone.py).
+                light=True,
                 exact_call=f"jsonrpc:init_project:{project_id}",
             )
 

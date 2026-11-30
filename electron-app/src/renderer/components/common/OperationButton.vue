@@ -17,6 +17,8 @@ const props = defineProps<{
   params?: Record<string, unknown>;
   testId?: string;
   showProgress?: boolean;
+  /** Runs before the operation; false cancels it (and reports why itself). */
+  beforeRun?: () => Promise<boolean>;
 }>();
 
 const emit = defineEmits<{
@@ -42,6 +44,8 @@ async function run() {
   isRunning.value = true;
 
   try {
+    if (props.beforeRun && !(await props.beforeRun())) return;
+
     const result = await backend.callUntyped(props.operation, {
       project_id: props.projectId,
       ...props.params,

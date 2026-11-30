@@ -191,7 +191,6 @@ async function createProject() {
       review_type: 'colrev.literature_review',
       example: false,
       force_mode: false,
-      light: false,
     });
 
     if (result.success) {

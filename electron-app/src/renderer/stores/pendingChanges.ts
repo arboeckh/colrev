@@ -72,6 +72,19 @@ export const usePendingChangesStore = defineStore('pendingChanges', () => {
     }
   }
 
+  /**
+   * Save what is unsaved, if anything. For operations that refuse to run on
+   * uncommitted records. False only when there is unsaved work that could not
+   * be saved, so the caller must not go on.
+   */
+  async function saveIfPending(message: string): Promise<boolean> {
+    // Read git again: the last write's own refresh may still be under way.
+    await git.refreshStatus();
+    if (!hasPending.value) return true;
+    const committed = await commit(message);
+    return committed || !hasPending.value;
+  }
+
   async function discardAll(): Promise<boolean> {
     if (!projects.currentProjectId || !backend.isRunning) return false;
 
@@ -111,6 +124,7 @@ export const usePendingChangesStore = defineStore('pendingChanges', () => {
     stagedRecordCountsByType,
     // actions
     commit,
+    saveIfPending,
     discardAll,
   };
 });
