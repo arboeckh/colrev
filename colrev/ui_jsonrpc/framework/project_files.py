@@ -10,14 +10,18 @@ surfacing as whatever exception the JSON parser raised — which, being a
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import Any
 
 import colrev.review_manager
+from colrev.constants import Filepaths
 from colrev.ui_jsonrpc.errors import ProjectFileUnreadableError
 from colrev.ui_jsonrpc.framework import portability
+
+logger = logging.getLogger(__name__)
 
 SETTINGS_FILE = "settings.json"
 
@@ -53,6 +57,22 @@ def check_project_files_readable(project_path: Path) -> None:
             _read_json(project_path, history)
 
 
+def ensure_local_environment_dir() -> None:
+    """Create ``~/.colrev``, which colrev's operations assume to be there.
+
+    Core creates it only when it registers a new project, so a machine that has
+    only cloned projects lacks it, and e.g. the cover-page step of pdf-prep
+    fails creating its own directory inside it. Where it cannot be created,
+    requests that do not need it still work.
+    """
+    try:
+        Filepaths.LOCAL_ENVIRONMENT_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.warning(
+            "Could not create %s", Filepaths.LOCAL_ENVIRONMENT_DIR, exc_info=True
+        )
+
+
 def build_review_manager(
     project_path, *, verbose_mode: bool = False
 ) -> colrev.review_manager.ReviewManager:
@@ -62,6 +82,7 @@ def build_review_manager(
     fails with ``ProjectFileUnreadableError`` (-32010, naming the file) instead
     of a bare JSON-parser ``ValueError`` (-32602) or a generic setup error.
     """
+    ensure_local_environment_dir()
     # A source a Windows machine saved with backslash paths reads as another,
     # missing file here: heal before colrev loads the settings.
     portability.heal_search_history(Path(project_path))
