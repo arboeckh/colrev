@@ -207,53 +207,70 @@ onMounted(async () => {
     :subtitle="subtitle"
     :page-help="pageHelp"
   >
-  <div class="p-6 h-full flex flex-col" :data-testid="`managed-review-${kind}`">
-    <!-- Stepper -->
-    <div class="flex items-center gap-1 mb-6">
-      <template v-for="(phase, index) in phases" :key="phase.id">
-        <!-- Connector line -->
-        <div
-          v-if="index > 0"
-          class="flex-1 h-px max-w-12"
-          :class="phaseStatus(phase.id) === 'complete' || phaseStatus(phases[index - 1].id) === 'complete' ? 'bg-emerald-500' : 'bg-border'"
-        />
-
-        <!-- Phase button -->
-        <button
-          class="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors"
-          :class="[
-            currentPhase === phase.id
-              ? 'bg-primary/10 text-foreground font-medium'
-              : canNavigateToPhase(phase.id)
-                ? 'text-muted-foreground hover:text-foreground hover:bg-accent/30 cursor-pointer'
-                : 'text-muted-foreground/40 cursor-not-allowed',
-          ]"
-          :disabled="!canNavigateToPhase(phase.id)"
-          :data-testid="`workflow-phase-${phase.id}`"
-          :data-phase-status="phaseStatus(phase.id)"
-          @click="selectPhase(phase.id)"
-        >
-          <!-- Step indicator -->
+    <!-- Stepper: in the shell header, between the title and Next -->
+    <template #header>
+      <nav
+        class="w-full flex items-center justify-center gap-1"
+        aria-label="Review phases"
+        data-testid="workflow-stepper"
+      >
+        <template v-for="(phase, index) in phases" :key="phase.id">
+          <!-- Connector line -->
           <div
-            class="flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all text-xs"
+            v-if="index > 0"
+            class="flex-1 h-px min-w-3 max-w-12"
+            :class="phaseStatus(phase.id) === 'complete' || phaseStatus(phases[index - 1].id) === 'complete' ? 'bg-emerald-500' : 'bg-border'"
+          />
+
+          <!-- Phase button -->
+          <button
+            class="flex items-center gap-2 px-2 @4xl:px-3 py-1.5 rounded-md text-sm transition-colors shrink-0"
             :class="[
-              phaseStatus(phase.id) === 'complete'
-                ? 'border-emerald-500 bg-emerald-500 text-white'
-                : phaseStatus(phase.id) === 'active'
-                  ? 'border-foreground bg-background ring-2 ring-foreground/20'
-                  : 'border-muted-foreground/30 bg-background',
+              currentPhase === phase.id
+                ? 'bg-primary/10 text-foreground font-medium'
+                : canNavigateToPhase(phase.id)
+                  ? 'text-muted-foreground hover:text-foreground hover:bg-accent/30 cursor-pointer'
+                  : 'text-muted-foreground/40 cursor-not-allowed',
             ]"
+            :disabled="!canNavigateToPhase(phase.id)"
+            :title="phase.label"
+            :aria-label="phase.label"
+            :aria-current="currentPhase === phase.id ? 'step' : undefined"
+            :data-testid="`workflow-phase-${phase.id}`"
+            :data-phase-status="phaseStatus(phase.id)"
+            @click="selectPhase(phase.id)"
           >
-            <Check v-if="phaseStatus(phase.id) === 'complete'" class="h-3 w-3" />
-            <div v-else-if="phaseStatus(phase.id) === 'active'" class="h-1.5 w-1.5 rounded-full bg-foreground" />
-            <span v-else class="text-muted-foreground/40">{{ index + 1 }}</span>
-          </div>
+            <!-- Step indicator -->
+            <div
+              class="flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all text-xs"
+              :class="[
+                phaseStatus(phase.id) === 'complete'
+                  ? 'border-emerald-500 bg-emerald-500 text-white'
+                  : phaseStatus(phase.id) === 'active'
+                    ? 'border-foreground bg-background ring-2 ring-foreground/20'
+                    : 'border-muted-foreground/30 bg-background',
+              ]"
+            >
+              <Check v-if="phaseStatus(phase.id) === 'complete'" class="h-3 w-3" />
+              <div v-else-if="phaseStatus(phase.id) === 'active'" class="h-1.5 w-1.5 rounded-full bg-foreground" />
+              <span v-else class="text-muted-foreground/40">{{ index + 1 }}</span>
+            </div>
 
-          <span>{{ phase.label }}</span>
-        </button>
-      </template>
-    </div>
+            <!-- Labels give way to the indicators alone when the shell header
+                 (the @container) is tight; the current phase keeps its name. -->
+            <span
+              :class="currentPhase === phase.id ? '' : 'hidden @4xl:inline'"
+            >{{ phase.label }}</span>
+          </button>
+        </template>
+      </nav>
+    </template>
 
+  <div
+    class="h-full flex flex-col"
+    :class="currentPhase === 'review' ? 'px-6 pt-4 pb-5' : 'p-6'"
+    :data-testid="`managed-review-${kind}`"
+  >
     <!-- Phase content -->
     <div class="flex-1 min-h-0">
       <ManagedReviewLaunchPanel

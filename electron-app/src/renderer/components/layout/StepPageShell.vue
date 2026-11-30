@@ -75,15 +75,15 @@ function goNext() {
   <div class="flex flex-col h-full">
     <!-- Shell header -->
     <div
-      class="flex items-center justify-between px-6 py-4 border-b shrink-0"
+      class="@container flex items-center gap-4 px-6 py-3 border-b shrink-0"
       data-testid="step-page-shell-header"
     >
       <!-- Left: status circle + title block + help button -->
-      <div class="flex items-center gap-4">
+      <div class="flex items-center gap-3 @4xl:gap-4 min-w-0 shrink">
         <!-- Status circle (omitted when step === null) -->
         <div
           v-if="step && stepStatus"
-          class="flex h-6 w-6 items-center justify-center rounded-full border-2 shrink-0 transition-all"
+          class="hidden @2xl:flex h-6 w-6 items-center justify-center rounded-full border-2 shrink-0 transition-all"
           :class="statusClasses"
           data-testid="step-status-circle"
           :data-step-status="stepStatus"
@@ -94,28 +94,47 @@ function goNext() {
         </div>
 
         <!-- Title + subtitle -->
-        <div>
-          <h2 class="text-xl font-bold leading-tight" data-testid="page-title">{{ title }}</h2>
-          <p class="text-sm text-muted-foreground" data-testid="page-subtitle">{{ subtitle }}</p>
+        <div class="min-w-0">
+          <h2 class="text-xl font-bold leading-tight truncate" data-testid="page-title">{{ title }}</h2>
+          <p
+            class="hidden @2xl:block text-sm text-muted-foreground truncate"
+            :title="subtitle"
+            data-testid="page-subtitle"
+          >
+            {{ subtitle }}
+          </p>
         </div>
 
         <!-- Help button -->
         <Button
           variant="ghost"
           size="sm"
-          class="gap-1.5 text-muted-foreground hover:text-foreground"
+          class="gap-1.5 shrink-0 text-muted-foreground hover:text-foreground"
+          aria-label="Help"
           data-testid="help-button"
           @click="isHelpOpen = true"
         >
           <HelpCircle class="h-4 w-4" />
-          Help
+          <span class="hidden @4xl:inline">Help</span>
         </Button>
       </div>
+
+      <!-- Middle: page-level controls (e.g. a phase stepper) in the space
+           between the title and Next, instead of a row of their own. -->
+      <div
+        v-if="$slots.header"
+        class="flex-1 min-w-fit flex items-center justify-center"
+        data-testid="step-page-shell-header-slot"
+      >
+        <slot name="header" />
+      </div>
+      <div v-else class="flex-1" />
 
       <!-- Right: Next. Always available, but only emphasised once the step is
            done — see isNextPrimary. -->
       <Button
         v-if="nextRoute"
+        class="shrink-0"
         :variant="isNextPrimary ? 'default' : 'outline'"
         data-testid="next-button"
         :data-next-emphasis="isNextPrimary ? 'primary' : 'secondary'"
