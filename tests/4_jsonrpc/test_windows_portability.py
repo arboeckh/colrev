@@ -277,6 +277,22 @@ class TestHealingUnit:
         assert _history(project).read_bytes() == before
         assert _history(project).stat().st_mtime_ns == mtime
 
+    def test_heal_ignores_backslashes_outside_the_path_fields(
+        self, call, project, caplog
+    ) -> None:
+        # JSON escapes the quotes of a search string with backslashes.
+        filename = _add_db_source(call)
+        _ok(call("update_source", filename=filename, search_string='"a b" AND c\\d'))
+        assert b"\\" in _history(project).read_bytes()
+        before = _history(project).read_bytes()
+        mtime = _history(project).stat().st_mtime_ns
+
+        portability.heal_search_history(project)
+
+        assert _history(project).read_bytes() == before
+        assert _history(project).stat().st_mtime_ns == mtime
+        assert "Rewrote backslash paths" not in caplog.text
+
 
 # -- 2. PDF file paths ---------------------------------------------------------
 

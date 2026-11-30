@@ -161,9 +161,15 @@ def normalize_history_file(path: Path) -> bool:
         return False
     if not isinstance(data, dict):
         return False
-    for key in HISTORY_PATH_KEYS:
-        if isinstance(data.get(key), str):
-            data[key] = to_posix(data[key])
+    # A backslash elsewhere is not a path: JSON escapes a search string's quotes.
+    paths = {
+        key: to_posix(data[key])
+        for key in HISTORY_PATH_KEYS
+        if isinstance(data.get(key), str)
+    }
+    if b"\r\n" not in raw and all(data[key] == paths[key] for key in paths):
+        return False
+    data.update(paths)
     _write_json_lf(path, data)
     return True
 
