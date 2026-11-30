@@ -26,6 +26,7 @@ trap 'trap - EXIT; kill 0' EXIT INT TERM
 
 export DISPLAY=:99
 Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp &
+declare -A part=([$!]=Xvfb)
 for _ in $(seq 50); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
 
 # --watch rebuilds the main process and preload on a change and restarts Electron;
@@ -33,5 +34,9 @@ for _ in $(seq 50); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
 # config (electron.vite.config.ts) to listen on all interfaces and proxy /__bridge there.
 (cd electron-app && COLREV_HEADLESS=1 COLREV_WEB_BRIDGE_PORT=5180 \
   pnpm exec electron-vite dev --watch --noSandbox -- --user-data-dir="$user_data" --disable-gpu) &
+part[$!]=electron-vite
 
-wait -n
+status=0
+wait -n -p ended || status=$?
+echo "preview: ${part[$ended]:-a process} ended with status $status" >&2
+exit "$status"

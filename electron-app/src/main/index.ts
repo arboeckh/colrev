@@ -71,16 +71,22 @@ function sendToRenderer(channel: string, ...args: unknown[]): void {
 
 // One instance per userData directory: two would run two backends against the
 // same repos (with separate git mutexes) and race on auth.json. Instances with
-// a different userData (COLREV_USER, --user-data-dir) are unaffected.
-const hasSingleInstanceLock = acquireSingleInstance(app, () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  } else if (app.isReady() && !headless) {
-    createWindow();
-  }
-});
+// a different userData (COLREV_USER, --user-data-dir) are unaffected. In the
+// web preview, electron-vite --watch starts the new instance before the one it
+// replaces has exited, so the new one waits for the lock.
+const hasSingleInstanceLock = acquireSingleInstance(
+  app,
+  () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    } else if (app.isReady() && !headless) {
+      createWindow();
+    }
+  },
+  { waitMs: webBridgePort ? 15_000 : 0 },
+);
 const authManager = new AuthManager();
 const projectPaths = new AccountScopedProjectPaths(app.getPath('userData'));
 
