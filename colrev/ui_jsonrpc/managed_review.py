@@ -1029,8 +1029,13 @@ class ManagedReviewService:
                 "Resolve blocked records before applying reconciliation."
             )
         if preview["summary"]["pending_count"] > 0:
+            # A task reviewed alone is finished, not reconciled: the app
+            # applies the lone reviewer's decisions without a Reconcile step.
             raise InvalidStateError(
-                "Both reviewers must finish all records before reconciliation."
+                f"{preview['summary']['pending_count']} record(s) still need a "
+                "decision. Review every record before finishing."
+                if len(task["reviewers"]) == 1
+                else "Both reviewers must finish all records before reconciliation."
             )
 
         resolution_map: Dict[str, Dict[str, Any]] = {

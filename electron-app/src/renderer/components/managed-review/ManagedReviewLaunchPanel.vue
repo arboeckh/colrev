@@ -18,6 +18,7 @@ import { useConnectionStore } from '@/stores/connection';
 import { useManagedReviewStore } from '@/stores/managedReview';
 import { useReadOnly } from '@/composables/useReadOnly';
 import { useReconcileGate } from '@/composables/useReconcileGate';
+import { isSoloTask } from '@/composables/useSoloReviewFinish';
 import { mapReadinessIssues, type MappedIssue } from './launch-readiness';
 import { useSyncStore } from '@/stores/sync';
 import type {
@@ -28,12 +29,16 @@ import type { GitHubCollaborator } from '@/types/window';
 
 const props = defineProps<{
   kind: 'prescreen' | 'screen';
+  /** A solo finish is under way (`useSoloReviewFinish`). */
+  finishing?: boolean;
 }>();
 
 const emit = defineEmits<{
   taskCreated: [];
   navigateReview: [];
+  /** Reconcile a pair's task; finish (apply the decisions of) a solo one. */
   navigateReconcile: [];
+  reviewModeChange: [mode: 'pair' | 'alone'];
 }>();
 
 const backend = useBackendStore();
@@ -68,6 +73,8 @@ const reviewerB = ref('');
 // the signed-in user as the only reviewer, with nobody to reconcile against.
 const reviewMode = ref<'pair' | 'alone'>('pair');
 const isAlone = computed(() => reviewMode.value === 'alone');
+// The workflow stepper shows a Reconcile phase only for a pair.
+watch(reviewMode, (mode) => emit('reviewModeChange', mode), { immediate: true });
 const myLogin = computed(() => auth.user?.login ?? '');
 const reviewerLogins = computed(() =>
   isAlone.value ? [myLogin.value] : [reviewerA.value, reviewerB.value],
@@ -101,6 +108,7 @@ const reviewersDone = computed(
     activeTask.value.reviewer_progress.length > 0 &&
     activeTask.value.reviewer_progress.every((r) => r.pending_count === 0),
 );
+const displayTaskSolo = computed(() => isSoloTask(displayTask.value));
 const remoteUrl = computed(() => git.remoteUrl);
 
 // Screen-only: criteria are required to launch and editable only on dev
@@ -459,7 +467,7 @@ defineExpose({ refreshData, activeTask, tasks });
           </div>
           <p class="text-xs text-muted-foreground">
             {{ isAlone
-              ? 'You review every record yourself. There is nobody to disagree with, so your decisions are applied as they are.'
+              ? 'You review every record yourself. There is nobody to disagree with, so there is no reconcile step: finishing the review applies your decisions as they are.'
               : 'Two reviewers screen the same records independently, then reconcile their differences.' }}
           </p>
         </div>
@@ -596,13 +604,25 @@ defineExpose({ refreshData, activeTask, tasks });
         <!-- Reconciliation summary -->
         <div v-if="displayTask.reconciliation_summary" class="flex items-center gap-2 text-sm text-muted-foreground">
           <CheckCircle2 class="h-3.5 w-3.5 text-emerald-600" />
-          <span>Reconciled by {{ displayTask.reconciliation_summary.resolved_by }} — {{ displayTask.reconciliation_summary.auto_resolved_count }} auto, {{ displayTask.reconciliation_summary.manual_conflict_count }} manual</span>
+          <span v-if="displayTaskSolo" data-testid="solo-finished-summary">Finished by {{ displayTask.reconciliation_summary.resolved_by }} — {{ displayTask.reconciliation_summary.record_count }} decision{{ displayTask.reconciliation_summary.record_count === 1 ? '' : 's' }} applied</span>
+          <span v-else>Reconciled by {{ displayTask.reconciliation_summary.resolved_by }} — {{ displayTask.reconciliation_summary.auto_resolved_count }} auto, {{ displayTask.reconciliation_summary.manual_conflict_count }} manual</span>
         </div>
 
         <!-- Continue to Review CTA + cancel -->
         <div class="flex items-center gap-2">
           <Button
-            v-if="displayTask.state === 'active' && reviewersDone"
+            v-if="displayTask.state === 'active' && reviewersDone && displayTaskSolo"
+            size="sm"
+            :disabled="finishing || isReadOnly"
+            data-testid="finish-solo-btn"
+            @click="emit('navigateReconcile')"
+          >
+            <Loader2 v-if="finishing" class="h-3.5 w-3.5 mr-1 animate-spin" />
+            {{ finishing ? 'Applying your decisions…' : `Finish ${kindLabel.toLowerCase()}` }}
+            <ArrowRight v-if="!finishing" class="h-3.5 w-3.5 ml-1" />
+          </Button>
+          <Button
+            v-else-if="displayTask.state === 'active' && reviewersDone"
             size="sm"
             :disabled="!canNavigateToReconcile"
             :title="canNavigateToReconcile ? undefined : 'Save and sync your changes first'"

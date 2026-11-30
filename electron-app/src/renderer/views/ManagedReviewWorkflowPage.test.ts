@@ -272,3 +272,142 @@ describe('ManagedReviewWorkflowPage on arrival', () => {
     expect(ctx.mock.git.pushBranch).not.toHaveBeenCalled();
   });
 });
+
+/** A task alice reviews alone: one reviewer, nobody to reconcile with. */
+function soloTask(state: ManagedReviewTask['state'], done: number, recordCount = 28): ManagedReviewTask {
+  const branch = 'review/prescreen/solo/alice';
+  return {
+    ...task('solo', state, { alice: done, bob: 0 }, recordCount),
+    mode: 'single_reviewer',
+    reviewers: [{ role: 'reviewer_a', github_login: 'alice', branch_name: branch }],
+    reviewer_progress: [
+      {
+        role: 'reviewer_a',
+        github_login: 'alice',
+        branch_name: branch,
+        available: state === 'active',
+        completed_count: done,
+        pending_count: recordCount - done,
+        unpublished_count: 0,
+      },
+    ],
+    reconciliation_summary:
+      state === 'completed'
+        ? {
+          resolved_by: 'alice',
+          resolved_at: '2026-09-15T00:00:00Z',
+          auto_resolved_count: recordCount,
+          manual_conflict_count: 0,
+          record_count: recordCount,
+        }
+        : null,
+  } as ManagedReviewTask;
+}
+
+function applyResponse() {
+  return {
+    success: true,
+    project_id: 'lit-review',
+    task_id: 'solo',
+    commit_sha: '0123456789abcdef',
+    resolved_count: 28,
+    retired_branches: ['review/prescreen/solo/alice'],
+  };
+}
+
+describe('ManagedReviewWorkflowPage reviewing alone', () => {
+  it('has no reconcile phase for a round reviewed alone', async () => {
+    withEligible(28);
+    withTasks([soloTask('active', 3)]);
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="workflow-phase-launch"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="workflow-phase-review"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="workflow-phase-reconcile"]').exists()).toBe(false);
+  });
+
+  it('nor once that round is finished', async () => {
+    withEligible(0);
+    withTasks([soloTask('completed', 28)]);
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="workflow-phase-reconcile"]').exists()).toBe(false);
+    expect(phase(wrapper, 'review').status).toBe('complete');
+  });
+
+  it('follows the launch form while no task is in flight', async () => {
+    withEligible(28);
+    withTasks([]);
+
+    const wrapper = await mountPage();
+    expect(wrapper.find('[data-testid="workflow-phase-reconcile"]').exists()).toBe(true);
+
+    wrapper.findComponent({ name: 'stub-launch-panel' }).vm.$emit('reviewModeChange', 'alone');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="workflow-phase-reconcile"]').exists()).toBe(false);
+  });
+
+  it('finishing the review saves the decisions, applies them on dev and retires the branch', async () => {
+    withEligible(0);
+    withTasks([soloTask('active', 28)]);
+    const wrapper = await mountPage();
+    await phase(wrapper, 'review').click();
+    await flushPromises();
+
+    // The last decision is still in the working tree of alice's branch.
+    ctx.setGitState({ branch: 'review/prescreen/solo/alice', isClean: false, uncommittedChanges: 1 });
+    ctx.mock.rpc.on('commit_changes', () => {
+      ctx.setGitState({ branch: 'review/prescreen/solo/alice' });
+      return { success: true, project_id: 'lit-review', committed: true, message: 'ok' } as never;
+    });
+    ctx.mock.git.checkout.mockImplementation(async () => {
+      ctx.setGitState({ branch: 'dev' });
+      return { success: true };
+    });
+    ctx.mock.rpc.on('apply_reconciliation', () => {
+      withTasks([soloTask('completed', 28)]);
+      return applyResponse() as never;
+    });
+
+    const review = wrapper.findComponent({ name: 'PrescreenPage' });
+    expect(review.attributes('solo')).toBe('true');
+    review.vm.$emit('navigateReconcile');
+    await flushPromises();
+
+    expect(ctx.mock.rpc.callsTo('commit_changes')).toHaveLength(1);
+    expect(ctx.mock.git.checkout).toHaveBeenCalledWith(TEST_PROJECT_PATH, 'dev');
+    const [apply] = ctx.mock.rpc.callsTo('apply_reconciliation');
+    expect(apply.params).toMatchObject({
+      task_id: 'solo',
+      resolutions: [],
+      resolved_by: 'alice',
+      override_blocks: true,
+    });
+    expect(ctx.mock.git.deleteLocalBranch).toHaveBeenCalledWith(
+      TEST_PROJECT_PATH,
+      'review/prescreen/solo/alice',
+    );
+    // The round is over: the launch phase shows it, and nothing is left to reconcile.
+    expect(wrapper.find('[data-testid="stub-launch-panel"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="stub-reconcile-panel"]').exists()).toBe(false);
+  });
+
+  it('stays in the review when applying fails', async () => {
+    withEligible(0);
+    withTasks([soloTask('active', 28)]);
+    const wrapper = await mountPage();
+    await phase(wrapper, 'review').click();
+    await flushPromises();
+    ctx.mock.rpc.on('apply_reconciliation', () => {
+      throw new Error('1 record(s) still need a decision.');
+    });
+
+    wrapper.findComponent({ name: 'PrescreenPage' }).vm.$emit('navigateReconcile');
+    await flushPromises();
+
+    expect(ctx.mock.git.deleteLocalBranch).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="stub-review-panel"]').exists()).toBe(true);
+  });
+});

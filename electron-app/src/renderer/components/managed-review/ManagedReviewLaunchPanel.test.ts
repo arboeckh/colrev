@@ -203,4 +203,62 @@ describe('ManagedReviewLaunchPanel', () => {
       expect(ctx.mock.git.createLocalBranch).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('with a task reviewed alone', () => {
+    function soloTask(state: 'active' | 'completed', done: number): ManagedReviewTask {
+      const base = task('prescreen', 0);
+      return {
+        ...base,
+        state,
+        mode: 'single_reviewer',
+        reviewers: base.reviewers.slice(0, 1),
+        reviewer_progress: [
+          { ...base.reviewer_progress[0], completed_count: done, pending_count: 10 - done },
+        ],
+        reconciliation_summary:
+          state === 'completed'
+            ? {
+              resolved_by: 'alice',
+              resolved_at: '2026-09-11T00:00:00Z',
+              auto_resolved_count: 10,
+              manual_conflict_count: 0,
+              record_count: 10,
+            }
+            : null,
+      } as ManagedReviewTask;
+    }
+
+    it('offers to finish once every record is decided, not to reconcile', async () => {
+      ctx.mock.rpc.on('list_managed_review_tasks', (p) =>
+        tasksResponse(p.kind, p.kind === 'prescreen' ? [soloTask('active', 10)] : []),
+      );
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.find('[data-testid="continue-to-reconcile-btn"]').exists()).toBe(false);
+      const finish = wrapper.get('[data-testid="finish-solo-btn"]');
+      expect(finish.text()).toContain('Finish prescreen');
+      await finish.trigger('click');
+      expect(wrapper.emitted('navigateReconcile')).toHaveLength(1);
+    });
+
+    it('describes a finished round as applied, not reconciled', async () => {
+      ctx.mock.rpc.on('list_managed_review_tasks', (p) =>
+        tasksResponse(p.kind, p.kind === 'prescreen' ? [soloTask('completed', 10)] : []),
+      );
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.get('[data-testid="solo-finished-summary"]').text()).toBe(
+        'Finished by alice — 10 decisions applied',
+      );
+      expect(wrapper.text()).not.toContain('Reconciled by');
+    });
+  });
+
+  it('tells the workflow page which mode the form is set to', async () => {
+    const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+    await flushPromises();
+    expect(wrapper.emitted('reviewModeChange')).toEqual([['pair']]);
+  });
 });
