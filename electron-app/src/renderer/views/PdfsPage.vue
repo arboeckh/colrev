@@ -4,6 +4,7 @@ import {
   FileDown,
   CheckCircle2,
   FileUp,
+  FileWarning,
   Loader2,
   Lock,
   ChevronRight,
@@ -62,6 +63,7 @@ const uploadingRecordIds = ref<string[]>([]);
 const markingRecordId = ref<string | null>(null);
 const undoingRecordId = ref<string | null>(null);
 const showBatchUpload = ref(false);
+const showRestoreUpload = ref(false);
 const pdfFileInput = ref<HTMLInputElement | null>(null);
 const pendingUploadRecordId = ref<string | null>(null);
 const pendingUploadKind = ref<PendingUploadKind>('normal');
@@ -79,9 +81,10 @@ const needsRetrievalCount = computed(() => pdfCounts.value.needsRetrieval);
 const importedCount = computed(() => pdfCounts.value.imported);
 const preparedCount = computed(() => pdfCounts.value.prepared);
 const needsPrepCount = computed(() => pdfCounts.value.needsPrep);
-const missingOnDiskCount = computed(
-  () => records.value.filter((r) => r.file_on_disk === false).length,
+const missingOnDiskRecords = computed(() =>
+  records.value.filter((r) => r.file_on_disk === false),
 );
+const missingOnDiskCount = computed(() => missingOnDiskRecords.value.length);
 
 // Git does not carry PDFs: a clone lists the ones a colleague retrieved without
 // having them, and those cannot be prepared here until they are imported.
@@ -756,9 +759,10 @@ onMounted(async () => {
           class="flex-1 min-h-0 flex flex-col overflow-hidden px-8 pt-10 pb-6"
           data-testid="pdfs-stage-prepare-panel"
         >
+          <!-- Nothing here to prepare: how to get the PDFs is all there is to say. -->
           <div
-            v-if="missingToPrepareCount > 0"
-            class="max-w-xl mx-auto text-center mb-8 shrink-0"
+            v-if="missingToPrepareCount > 0 && readyToPrepareCount === 0"
+            class="max-w-xl mx-auto text-center mb-6 shrink-0"
             data-testid="pdfs-prepare-missing"
           >
             <h2 class="text-xl font-medium mb-3">
@@ -766,16 +770,23 @@ onMounted(async () => {
               {{ missingToPrepareCount === 1 ? "PDF isn't" : "PDFs aren't" }} on this computer.
             </h2>
             <p class="text-sm text-muted-foreground leading-relaxed max-w-prose mx-auto mb-4">
-              PDFs aren't shared through GitHub. Ask a colleague who has them to click
-              <span class="text-foreground">Export PDFs</span> and send you the zip, then import
-              it here. If you have the files yourself, upload them from the table below.
+              PDFs aren't shared through GitHub. If you have the files, upload them. If not, ask a
+              colleague to click <span class="text-foreground">Export PDFs</span> and send you the
+              zip, then import it here.
             </p>
-            <PdfShareActions v-if="!isReadOnly" variant="default" actions="import-only" />
+            <div v-if="!isReadOnly" class="flex items-center justify-center gap-2">
+              <Button size="sm" data-testid="pdfs-restore-upload" @click="showRestoreUpload = true">
+                <FileUp class="h-4 w-4" />
+                Upload PDFs
+              </Button>
+              <PdfShareActions variant="default" actions="import-only" />
+            </div>
           </div>
 
           <div
             v-if="importedCount === 0 || readyToPrepareCount > 0"
-            class="max-w-xl mx-auto text-center mb-6 shrink-0"
+            class="max-w-xl mx-auto text-center shrink-0"
+            :class="missingToPrepareCount > 0 ? 'mb-4' : 'mb-6'"
           >
             <h2 class="text-xl font-medium mb-3">
               <template v-if="importedCount === 0">
@@ -786,7 +797,10 @@ onMounted(async () => {
                 {{ readyToPrepareCount === 1 ? 'PDF is' : 'PDFs are' }} ready to prepare.
               </template>
             </h2>
-            <p class="text-sm text-muted-foreground leading-relaxed max-w-prose mx-auto mb-8">
+            <p
+              v-if="missingToPrepareCount === 0"
+              class="text-sm text-muted-foreground leading-relaxed max-w-prose mx-auto mb-8"
+            >
               <template v-if="importedCount === 0">
                 Upload PDFs first, then come back here to prepare them.
               </template>
@@ -810,6 +824,36 @@ onMounted(async () => {
             />
           </div>
 
+          <!-- Some can be prepared, some are missing: a line above the table, which has
+               the rows to upload to, so that it keeps its room. -->
+          <div
+            v-if="missingToPrepareCount > 0 && readyToPrepareCount > 0"
+            class="max-w-7xl mx-auto w-full shrink-0 mb-4 flex items-center gap-3 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm"
+            data-testid="pdfs-prepare-missing"
+          >
+            <FileWarning class="h-4 w-4 shrink-0 text-amber-600" />
+            <p class="flex-1 min-w-0 text-muted-foreground">
+              <span class="text-foreground font-medium">
+                {{ missingToPrepareCount }}
+                {{ missingToPrepareCount === 1 ? "PDF isn't" : "PDFs aren't" }} on this computer.
+              </span>
+              Upload {{ missingToPrepareCount === 1 ? 'it' : 'them' }}, or import a colleague's
+              export.
+            </p>
+            <div v-if="!isReadOnly" class="flex shrink-0 items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="pdfs-restore-upload"
+                @click="showRestoreUpload = true"
+              >
+                <FileUp class="h-4 w-4" />
+                Upload PDFs
+              </Button>
+              <PdfShareActions variant="default" actions="import-only" />
+            </div>
+          </div>
+
           <div
             v-if="importedCount > 0 || preparedCount > 0"
             class="max-w-7xl mx-auto w-full flex-1 min-h-0 flex flex-col"
@@ -820,16 +864,12 @@ onMounted(async () => {
               :show-status="true"
               :show-actions="!isReadOnly && missingToPrepareCount > 0"
               :uploading-record-ids="uploadingRecordIds"
-              :marking-record-id="markingRecordId"
-              :undoing-record-id="undoingRecordId"
+              missing-file-actions-only
               :upload-results="uploadResults"
               :filter-pills="PREPARE_STAGE_PILLS"
               :default-pill-idx="0"
               test-id="pdfs-prepare-section"
               @preview="openPreview"
-              @upload="uploadPdfForRecord"
-              @mark-not-available="markNotAvailable"
-              @undo-not-available="undoNotAvailable"
               @upload-missing="uploadMissingFileForRecord"
             />
           </div>
@@ -921,8 +961,8 @@ onMounted(async () => {
             </h2>
             <p class="text-sm text-muted-foreground leading-relaxed max-w-prose mx-auto mb-4">
               <template v-if="missingOnDiskCount > 0">
-                PDFs aren't synced by git. Import a teammate's zip to restore them in one shot,
-                or upload each one individually from the table below.
+                PDFs aren't synced by git. Upload them if you have the files, or import a
+                teammate's zip.
               </template>
               <template v-else>
                 Everything checks out. Browse the full record list below for a final review.
@@ -933,10 +973,11 @@ onMounted(async () => {
               class="flex items-center justify-center gap-2"
               data-testid="pdfs-summary-import-cta"
             >
+              <Button size="sm" data-testid="pdfs-restore-upload" @click="showRestoreUpload = true">
+                <FileUp class="h-4 w-4" />
+                Upload PDFs
+              </Button>
               <PdfShareActions variant="default" actions="import-only" />
-              <span class="text-[11px] text-muted-foreground/70">
-                Import a teammate's PDFs zip.
-              </span>
             </div>
           </div>
 
@@ -1003,6 +1044,13 @@ onMounted(async () => {
       v-model:open="showBatchUpload"
       :records="needsRetrievalRecords"
       @complete="handleBatchUploadComplete"
+    />
+
+    <BatchUploadDialog
+      v-model:open="showRestoreUpload"
+      :records="missingOnDiskRecords"
+      restore-missing
+      @complete="showRestoreUpload = false"
     />
   </div>
   </StepPageShell>

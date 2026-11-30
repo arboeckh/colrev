@@ -1269,6 +1269,7 @@ export interface MatchPdfToRecordsRequest {
   base_path?: string | null;
   content: string;
   filename: string;
+  missing_files?: boolean;
   project_id: string;
   verbose?: boolean;
 }

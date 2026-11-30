@@ -96,6 +96,9 @@ class UndoPDFNotAvailableResponse(ProjectResponse):
 class MatchPDFToRecordsRequest(ProjectScopedRequest):
     filename: str
     content: str
+    # Match against the records whose linked PDF is not on this machine (to
+    # restore it with ``restore_pdf_file``) instead of those that need a PDF.
+    missing_files: bool = False
 
 
 class ExtractedMetadata(BaseModel):
@@ -601,21 +604,31 @@ class PDFGetHandler(BaseHandler):
         except Exception as e:
             raise ValueError(f"Invalid base64 content: {e}")
 
-        # Load records that need PDFs
+        # Load the candidate records
         colrev.ops.pdf_get_man.PDFGetMan(
             review_manager=self.review_manager,
             notify_state_transition_operation=False,
         )
         records = self.review_manager.dataset.load_records_dict()
-        candidate_records = {
-            rid: rec
-            for rid, rec in records.items()
-            if rec.get(Fields.STATUS)
-            in (
-                RecordState.pdf_needs_manual_retrieval,
-                RecordState.pdf_needs_manual_preparation,
-            )
-        }
+        if req.missing_files:
+            candidate_records = {
+                rid: rec
+                for rid, rec in records.items()
+                if rec.get(Fields.FILE)
+                and not portability.project_file(
+                    self.review_manager.path, rec[Fields.FILE]
+                ).is_file()
+            }
+        else:
+            candidate_records = {
+                rid: rec
+                for rid, rec in records.items()
+                if rec.get(Fields.STATUS)
+                in (
+                    RecordState.pdf_needs_manual_retrieval,
+                    RecordState.pdf_needs_manual_preparation,
+                )
+            }
 
         extraction_method: Literal[
             "pdf_metadata", "filename_only", "none"

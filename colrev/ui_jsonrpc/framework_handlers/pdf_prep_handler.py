@@ -102,8 +102,8 @@ class PDFPrepHandler(BaseHandler):
             count = len(missing)
             raise InvalidStateError(
                 f"{count} PDF{' is' if count == 1 else 's are'} not on this "
-                "computer. PDFs are not shared through GitHub: ask a colleague "
-                'who has them to use "Export PDFs", then use "Import PDFs" here.'
+                "computer. PDFs are not shared through GitHub: upload the files, "
+                'or ask a colleague to use "Export PDFs" and use "Import PDFs" here.'
             )
         return missing
 
