@@ -7,15 +7,19 @@ import { WebBridge } from './web-bridge';
 let dir: string;
 let bridge: WebBridge;
 let base: string;
+/** Lets everything through; a test refuses, or narrows the audience, itself. */
+let guard: { check: (...a: unknown[]) => void; begin: () => void; audience: () => string | null };
 
 beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-bridge-'));
   fs.mkdirSync(path.join(dir, 'projects', 'p1', 'data', 'pdfs'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'projects', 'p1', 'data', 'pdfs', 'a b#1.pdf'), '%PDF-1.4 fake');
   fs.writeFileSync(path.join(dir, 'secret.txt'), 'secret');
+  guard = { check: () => {}, begin: () => {}, audience: () => null };
   bridge = new WebBridge({
     port: 0,
     transferDir: path.join(dir, 'transfer'),
+    guard,
     resolvePdf: (projectId, relativePath) => {
       const root = path.join(dir, 'projects', projectId);
       const resolved = path.resolve(root, relativePath);
@@ -65,6 +69,42 @@ describe('WebBridge /invoke', () => {
     const response = await invoke('auth:get-token');
     expect(response).toMatchObject({ ok: false });
     expect(JSON.stringify(response)).not.toContain('gho_secret');
+  });
+});
+
+describe('WebBridge viewers', () => {
+  const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0];
+
+  it('knows a browser by a cookie its scripts cannot read', async () => {
+    const first = await fetch(`${base}/hello`, { headers: { 'x-forwarded-proto': 'https' } });
+    expect(first.headers.get('set-cookie')).toMatch(/HttpOnly; SameSite=Strict;.*; Secure$/);
+    const again = await fetch(`${base}/hello`, { headers: { cookie: cookieOf(first) } });
+    expect(again.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('runs no handler the guard refuses, and gives it the viewer', async () => {
+    let ran = false;
+    const seen: unknown[] = [];
+    bridge.register('thing', async () => (ran = true));
+    guard.check = (viewer, channel) => {
+      seen.push(viewer, channel);
+      throw new Error('not yours');
+    };
+    const response = await invoke('thing');
+    expect(response).toMatchObject({ ok: false });
+    expect(JSON.stringify(response)).toContain('not yours');
+    expect(ran).toBe(false);
+    expect(seen).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/), 'thing']);
+  });
+
+  it.each(['cross-site', 'same-site'])('refuses a %s page', async (site) => {
+    bridge.register('thing', async () => 'ran');
+    const res = await fetch(`${base}/invoke`, {
+      method: 'POST',
+      headers: { 'sec-fetch-site': site },
+      body: JSON.stringify({ channel: 'thing', args: [] }),
+    });
+    expect(res.status).toBe(403);
   });
 });
 

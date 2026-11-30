@@ -6,7 +6,7 @@ import { ColrevBackend } from './colrev-backend';
 import { BackendSession } from './backend-session';
 import { ConnectorKeyStore } from './connector-keys';
 import { acquireSingleInstance } from './single-instance';
-import { setupGitEnvironment } from './git-env';
+import { disableGitSymlinks, setupGitEnvironment } from './git-env';
 import { writeGitIdentity } from './git-identity';
 import { AuthManager } from './auth-manager';
 import { AccountScopedProjectPaths, resolveInsideRoot } from './account-scoped-project-paths';
@@ -27,6 +27,7 @@ import { gitHasMergeConflict } from './git-manager';
 import { isLockFreeRpcMethod, registerHandlers } from './ipc/registry';
 import { withGitLock } from './gitMutex';
 import { WebBridge } from './web-bridge';
+import { BridgeGuard, pdfInsideProject } from './bridge-guard';
 
 // Register custom protocol scheme before app is ready
 protocol.registerSchemesAsPrivileged([
@@ -62,6 +63,7 @@ const headless = process.env.COLREV_HEADLESS === '1';
 
 let mainWindow: BrowserWindow | null = null;
 let webBridge: WebBridge | null = null;
+let bridgeGuard: BridgeGuard | null = null;
 
 /** What the preload's `ipcRenderer.on` listeners receive: the window and any browser on the bridge. */
 function sendToRenderer(channel: string, ...args: unknown[]): void {
@@ -277,6 +279,8 @@ function setupIPC() {
     sendToRenderer('auth:update', session);
   });
   authManager.setDeviceFlowCallback((status) => {
+    // The account is already the active one when the flow succeeds.
+    if (status.status === 'success') bridgeGuard?.signedIn(authManager.getActiveLogin());
     sendToRenderer('auth:device-flow-status', status);
   });
 
@@ -327,10 +331,21 @@ function setupIPC() {
 }
 
 async function startWebBridge(): Promise<void> {
+  const transferDir = path.join(app.getPath('temp'), 'colrev-web-bridge');
+  bridgeGuard = new BridgeGuard({
+    ownersFile: path.join(app.getPath('userData'), 'web-bridge-owners.json'),
+    transferDir,
+    projectsRoot: () => appInfo().projectsPath,
+    activeLogin: () => authManager.getActiveLogin(),
+  });
   webBridge = new WebBridge({
     port: webBridgePort,
-    resolvePdf: resolveAccountFile,
-    transferDir: path.join(app.getPath('temp'), 'colrev-web-bridge'),
+    guard: bridgeGuard,
+    resolvePdf: (projectId, relativePath) => {
+      const project = resolveAccountFile(projectId, '.');
+      return project && pdfInsideProject(project, resolveAccountFile(projectId, relativePath));
+    },
+    transferDir,
   });
   const port = await webBridge.listen();
   console.log(`[colrev] web bridge listening on http://127.0.0.1:${port}/__bridge`);
@@ -396,6 +411,7 @@ app.whenReady().then(() => {
   });
 
   if (webBridgePort) {
+    disableGitSymlinks();
     startWebBridge().catch((err) => console.error('[colrev] web bridge failed to start:', err));
   }
   setupIPC();

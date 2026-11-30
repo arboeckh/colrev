@@ -12,7 +12,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
 
-state=/tmp/colrev-preview
+# The preview suite (scripts/agentixxx/hunt.sh) runs this script on a state of its own.
+state="${COLREV_PREVIEW_STATE:-/tmp/colrev-preview}"
 user_data="$state/userData"
 mkdir -p "$user_data"
 # Earlier previews signed in as the e2e suite's fake account `preview`, whose token real GitHub

@@ -81,6 +81,18 @@ export function setupGitEnvironment(): Record<string, string> {
 }
 
 /**
+ * For the web preview, whose files are reached over HTTP: check out the links a
+ * repository carries as plain files, so that a cloned one cannot point anywhere.
+ * On `process.env`, which dugite and the backend both inherit.
+ */
+export function disableGitSymlinks(env: NodeJS.ProcessEnv = process.env): void {
+  const count = Number(env.GIT_CONFIG_COUNT) || 0;
+  env[`GIT_CONFIG_KEY_${count}`] = 'core.symlinks';
+  env[`GIT_CONFIG_VALUE_${count}`] = 'false';
+  env.GIT_CONFIG_COUNT = String(count + 1);
+}
+
+/**
  * Check if Git is available (for diagnostics).
  */
 export async function checkGitAvailable(): Promise<{ available: boolean; version?: string; error?: string }> {

@@ -20,11 +20,19 @@ export function isWebBridge(): boolean {
 export function installWebBridge(): void {
   const listeners = new Map<string, Set<Listener>>();
 
-  const events = new EventSource(`${BASE}/events`);
-  events.onmessage = (message) => {
-    const { channel, args } = JSON.parse(message.data) as { channel: string; args: unknown[] };
-    for (const listener of listeners.get(channel) ?? []) listener(...args);
-  };
+  // The first answer makes this browser a viewer (a cookie). Everything else
+  // waits for it, or the first requests would each be made another one.
+  const ready = fetch(`${BASE}/hello`).then(
+    () => undefined,
+    () => undefined,
+  );
+  void ready.then(() => {
+    const events = new EventSource(`${BASE}/events`);
+    events.onmessage = (message) => {
+      const { channel, args } = JSON.parse(message.data) as { channel: string; args: unknown[] };
+      for (const listener of listeners.get(channel) ?? []) listener(...args);
+    };
+  });
 
   const on =
     (channel: string) =>
@@ -39,6 +47,7 @@ export function installWebBridge(): void {
     // JSON turns an undefined argument into null: drop trailing ones so an
     // omitted optional parameter stays omitted.
     while (args.length && args[args.length - 1] === undefined) args.pop();
+    await ready;
     const response = await fetch(`${BASE}/invoke`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
