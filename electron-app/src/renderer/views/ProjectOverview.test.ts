@@ -123,7 +123,10 @@ describe('ProjectOverview — approval', () => {
     const wrapper = await mountPage();
     expect(wrapper.find('[data-testid="overview-all-approved"]').exists()).toBe(true);
 
-    useGitStore().branchDelta = branchDeltaResponse({ new_record_count: 12 });
+    useGitStore().branchDelta = branchDeltaResponse({
+      new_record_count: 12,
+      delta_by_state: { rev_synthesized: 12 },
+    });
     // Save: dev moves one commit ahead of main, and main pushes the new snapshot.
     ctx.mock.git.revListCount.mockImplementation(async (_path, from) => ({
       success: true,
@@ -145,13 +148,42 @@ describe('ProjectOverview — approval', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="overview-unapproved"]').text()).toBe(
-      '12 records not approved yet',
+      '12 records ready to approve',
     );
     // Nothing left to run in the pipeline: the header leads to Approve.
     expect(wrapper.get('[data-testid="cta"]').text()).toBe('Continue to Approve');
 
     await wrapper.get('[data-testid="overview-go-to-approve"]').trigger('click');
     expect(push).toHaveBeenCalledWith(`/project/${TEST_PROJECT_ID}/approve`);
+  });
+
+  it('counts only the records that have passed every step', async () => {
+    const git = useGitStore();
+    git.devAheadOfMain = 4;
+    git.branchDelta = branchDeltaResponse({
+      new_record_count: 129,
+      delta_by_state: { rev_prescreen_excluded: 112, pdf_imported: 9, rev_excluded: 5, rev_synthesized: 3 },
+    });
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.get('[data-testid="overview-unapproved"]').text()).toBe('3 records ready to approve');
+  });
+
+  it('says nothing waits for approval while records are still on their way', async () => {
+    const git = useGitStore();
+    git.devAheadOfMain = 2;
+    git.branchDelta = branchDeltaResponse({
+      new_record_count: 129,
+      delta_by_state: { md_processed: 129 },
+    });
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="overview-unapproved"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="overview-none-ready"]').text()).toBe(
+      'No records have reached Approve yet',
+    );
   });
 
   it('has no approve or release action of its own', async () => {

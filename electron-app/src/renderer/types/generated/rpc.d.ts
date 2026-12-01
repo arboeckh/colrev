@@ -580,6 +580,9 @@ export interface GetBranchDeltaRequest {
 
 export interface GetBranchDeltaResponse {
   base_branch: string;
+  changed_by_state?: {
+    [k: string]: number;
+  };
   changed_record_count: number;
   current_branch: string;
   delta_by_state: {

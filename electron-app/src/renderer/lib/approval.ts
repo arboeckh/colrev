@@ -74,6 +74,30 @@ const PRESCREEN_PASSED = [
 const SCREEN_PASSED = ['rev_included', 'rev_synthesized'];
 const DATA_EXTRACTED = ['rev_synthesized'];
 
+/**
+ * Records that have passed every step and wait at Approve: the new or changed
+ * records in the Data step's output, the same records the sidebar counts as
+ * completed at Data. Null while unknown.
+ *
+ * Fewer than `unapprovedRecordCount`: that also counts the records still on
+ * their way through the earlier steps and those excluded, which approving
+ * takes along but which have not reached Approve.
+ */
+export function readyToApproveCount(delta: BranchDelta | null): number | null {
+  if (!delta) return null;
+  return DATA_EXTRACTED.reduce(
+    (total, s) => total + (delta.delta_by_state[s] ?? 0) + (delta.changed_by_state?.[s] ?? 0),
+    0,
+  );
+}
+
+/** "3 records", for the records that wait at Approve; null when none do or it is not known. */
+export function readyToApproveSubject(delta: BranchDelta | null): string | null {
+  const count = readyToApproveCount(delta);
+  if (!count) return null;
+  return `${count} record${count !== 1 ? 's' : ''}`;
+}
+
 export interface ApprovalFunnel {
   newRecords: number;
   stages: { label: string; count: number }[];

@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   approvalFunnel,
   approvedRecordCount,
+  readyToApproveCount,
+  readyToApproveSubject,
   releaseReadiness,
   unapprovedRecordCount,
   unapprovedSubject,
@@ -69,6 +71,43 @@ describe('unapproved and approved records', () => {
   it('counts what the approved version holds, at any step', () => {
     expect(approvedRecordCount(some)).toBe(8);
     expect(approvedRecordCount(null)).toBeNull();
+  });
+});
+
+describe('records ready to approve', () => {
+  // The issue's review: 129 new records, 17 got past prescreen, 3 synthesized.
+  const review = delta({
+    new_record_count: 129,
+    delta_by_state: {
+      rev_prescreen_excluded: 112,
+      pdf_not_available: 9,
+      rev_excluded: 5,
+      rev_synthesized: 3,
+    },
+  });
+
+  it('counts only the records that have passed every step', () => {
+    expect(readyToApproveCount(review)).toBe(3);
+    expect(unapprovedRecordCount(review)).toBe(129);
+    expect(readyToApproveSubject(review)).toBe('3 records');
+  });
+
+  it('counts records already approved at an earlier step that are now synthesized', () => {
+    const moved = delta({
+      new_record_count: 1,
+      changed_record_count: 3,
+      delta_by_state: { rev_synthesized: 1 },
+      changed_by_state: { rev_synthesized: 2, rev_excluded: 1 },
+    });
+    expect(readyToApproveCount(moved)).toBe(3);
+  });
+
+  it('is zero while records are still on their way, and null while unknown', () => {
+    const early = delta({ new_record_count: 129, delta_by_state: { md_processed: 129 } });
+    expect(readyToApproveCount(early)).toBe(0);
+    expect(readyToApproveSubject(early)).toBeNull();
+    expect(readyToApproveCount(null)).toBeNull();
+    expect(readyToApproveSubject(delta({ delta_by_state: { rev_synthesized: 1 } }))).toBe('1 record');
   });
 });
 

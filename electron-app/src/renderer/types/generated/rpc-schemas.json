@@ -2821,6 +2821,14 @@
             "title": "Base Branch",
             "type": "string"
           },
+          "changed_by_state": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Changed By State",
+            "type": "object"
+          },
           "changed_record_count": {
             "title": "Changed Record Count",
             "type": "integer"

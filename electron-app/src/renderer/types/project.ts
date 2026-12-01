@@ -235,6 +235,8 @@ export interface BranchDelta {
   removed_record_count: number;
   changed_record_count: number;
   delta_by_state: globalThis.Record<string, number>;
+  /** Current states of the records whose status differs from the approved version. */
+  changed_by_state?: globalThis.Record<string, number>;
   source_branch_counts: globalThis.Record<string, number>;
 }
 

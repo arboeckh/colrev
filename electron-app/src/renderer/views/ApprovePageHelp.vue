@@ -19,10 +19,12 @@ import HelpSection from '@/components/layout/HelpSection.vue';
       </HelpSection>
 
       <HelpSection :icon="GitMerge" title="What waits for approval">
-        The page counts the records that are new or have moved on since the approved
-        version, and shows how far the new ones got through Search → Prescreen → Screen →
-        Data. Unsaved changes are saved first when you approve. In the sidebar, Approve
-        shows this count once every earlier step is done.
+        The page counts the records that have passed every step (synthesized at Data)
+        since the approved version, and shows how far the new ones got through Search →
+        Prescreen → Screen → Data. Approving takes along every other change too: records
+        that were excluded or are still at an earlier step, the settings, the definition.
+        Unsaved changes are saved first when you approve. In the sidebar, Approve shows
+        the count of records that passed every step once every earlier step is done.
       </HelpSection>
 
       <HelpSection :icon="Repeat" title="Approve as often as you like">

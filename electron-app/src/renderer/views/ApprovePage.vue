@@ -14,8 +14,9 @@ import { ensureWorkingBranch } from '@/composables/useManagedTaskAccess';
 import {
   approvalFunnel,
   approvedRecordCount,
+  readyToApproveCount,
+  readyToApproveSubject,
   unapprovedRecordCount,
-  unapprovedSubject,
   unapprovedSummary,
 } from '@/lib/approval';
 
@@ -42,11 +43,23 @@ const summary = computed(() =>
 
 const funnel = computed(() => approvalFunnel(git.branchDelta));
 
+// Records that have passed every step: what waits at this step.
+const readyCount = computed(() => readyToApproveCount(git.branchDelta));
+// Every record new, moved on or gone since the approved version. Approving
+// takes all of them along, not only the ones that have reached this step.
 const unapprovedCount = computed(() => unapprovedRecordCount(git.branchDelta));
+// New or moved-on records that have not reached this step: excluded, or still
+// at an earlier one. Removed records are listed on their own.
+const otherUnapprovedCount = computed(() => {
+  const delta = git.branchDelta;
+  if (!delta) return 0;
+  return delta.new_record_count + delta.changed_record_count - (readyCount.value ?? 0);
+});
 const approvedCount = computed(() => approvedRecordCount(git.branchDelta));
-const approveLabel = computed(() =>
-  unapprovedCount.value ? `Approve ${unapprovedSubject(git.branchDelta)}` : 'Approve changes',
-);
+const approveLabel = computed(() => {
+  const ready = readyToApproveSubject(git.branchDelta);
+  return ready ? `Approve ${ready}` : 'Approve changes';
+});
 
 const isApproving = ref(false);
 
@@ -113,19 +126,32 @@ async function approve() {
           class="rounded-md border border-border p-4 space-y-4"
           data-testid="approve-pending"
         >
-          <div v-if="unapprovedCount" class="flex items-baseline gap-2">
-            <span class="text-2xl font-semibold" data-testid="approve-unapproved-count">
-              {{ unapprovedCount }}
-            </span>
-            <span class="text-sm text-muted-foreground">
-              record{{ unapprovedCount !== 1 ? 's' : '' }} not approved yet
-            </span>
+          <div v-if="readyCount" class="space-y-1">
+            <div class="flex items-baseline gap-2">
+              <span class="text-2xl font-semibold" data-testid="approve-ready-count">
+                {{ readyCount }}
+              </span>
+              <span class="text-sm text-muted-foreground">
+                record{{ readyCount !== 1 ? 's have' : ' has' }} passed every step and
+                {{ readyCount !== 1 ? 'wait' : 'waits' }} for approval
+              </span>
+            </div>
+            <p v-if="otherUnapprovedCount > 0" class="text-xs text-muted-foreground" data-testid="approve-other-records">
+              Approving also takes along {{ otherUnapprovedCount }} other new or changed
+              record{{ otherUnapprovedCount !== 1 ? 's' : '' }}: excluded, or still on
+              {{ otherUnapprovedCount !== 1 ? 'their' : 'its' }} way through the earlier steps.
+            </p>
           </div>
           <div v-else class="space-y-1" data-testid="approve-unapproved-other">
             <p class="text-sm">Changes not approved yet</p>
             <p v-if="unapprovedCount === 0" class="text-xs text-muted-foreground">
               No record is new or has moved on. The changes are to something else, such as
               the definition, the settings or record details.
+            </p>
+            <p v-else-if="otherUnapprovedCount > 0" class="text-xs text-muted-foreground" data-testid="approve-none-ready">
+              No record has passed every step yet. {{ otherUnapprovedCount }}
+              record{{ otherUnapprovedCount !== 1 ? 's are' : ' is' }} new or changed: excluded,
+              or still on {{ otherUnapprovedCount !== 1 ? 'their' : 'its' }} way through the earlier steps.
             </p>
           </div>
 
