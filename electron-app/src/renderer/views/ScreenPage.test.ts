@@ -7,6 +7,7 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { setupRendererTest, tasksResponse, type RendererTestContext } from '@/test/harness';
 import { useProjectDataStore } from '@/stores/projectData';
 import { useSyncStore } from '@/stores/sync';
+import type { ManagedReviewTask } from '@/types/generated/rpc';
 import ScreenPage from './ScreenPage.vue';
 
 vi.mock('@/components/layout/StepPageShell.vue', () => ({
@@ -180,5 +181,52 @@ describe('ScreenPage whole queue', () => {
     await flushPromises();
 
     expect(wrapper.find('[data-testid="screen-record-counter"]').text()).toBe('Record 1 of 120');
+  });
+});
+
+describe('ScreenPage coming back to a round', () => {
+  it('shows the records decided on an earlier visit too', async () => {
+    const ctx = setupRendererTest();
+    ctx.openProject();
+    ctx.setGitState({ branch: 'review/screen/t1/me' });
+    const ids = Array.from({ length: 129 }, (_, i) => `r${i + 1}`);
+    stubScreen(ctx, ids);
+    ctx.mock.rpc.on('get_current_managed_review_task', () => ({
+      success: true,
+      project_id: 'lit-review',
+      kind: 'screen' as const,
+      current_branch: 'review/screen/t1/me',
+      task: { id: 't1', kind: 'screen', state: 'active', reviewers: [], record_ids: ids } as
+        unknown as ManagedReviewTask,
+    }));
+    ctx.mock.rpc.on('get_screen_queue', (params) => {
+      const records = ids
+        .map((id, i) => ({
+          id,
+          title: `Title ${id}`,
+          author: 'A',
+          year: '2024',
+          decision: i < 50 ? ('exclude' as const) : null,
+          current_criteria: i < 50 ? { Relevant: 'out' } : null,
+        }))
+        .filter((r) => params.include_decided || !r.decision);
+      return {
+        success: true,
+        project_id: 'lit-review',
+        total_count: records.length,
+        criteria: { Relevant: { criterion_type: 'inclusion_criterion' } },
+        records,
+      };
+    });
+
+    const wrapper = mount(ScreenPage);
+    mounted.push(wrapper);
+    await flushPromises();
+
+    const text = (id: string) => wrapper.find(`[data-testid="screen-${id}"]`).text();
+    expect(text('record-counter')).toBe('Record 51 of 129');
+    expect(text('progress-text')).toBe('50 decided / 129 total');
+    expect(text('remaining-count')).toBe('79 left');
+    expect(text('excluded-count')).toBe('50');
   });
 });

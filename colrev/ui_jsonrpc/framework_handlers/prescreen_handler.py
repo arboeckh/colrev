@@ -61,6 +61,8 @@ class GetPrescreenQueueRequest(ProjectScopedRequest):
     # True returns the records that already carry a prescreen decision
     # (for editing them) instead of the ones still awaiting one.
     decided: bool = False
+    # True returns both, in dataset order: the whole round, for the queue map.
+    include_decided: bool = False
 
 
 class PrescreenQueueRecord(BaseModel):
@@ -77,7 +79,8 @@ class PrescreenQueueRecord(BaseModel):
     booktitle: Optional[str] = None
     doi: Optional[str] = None
     pubmedid: Optional[str] = None
-    # Set only for records returned with ``decided=True``.
+    # Set only for records that carry a decision (``decided`` or
+    # ``include_decided``).
     decision: Optional[Decision] = None
 
 
@@ -306,11 +309,16 @@ class PrescreenHandler(BaseHandler):
         )
         self.op(OperationsType.prescreen, notify=False)
         records_dict = self.review_manager.dataset.load_records_dict() or {}
-        wanted_states = (
-            {RecordState.rev_prescreen_included, RecordState.rev_prescreen_excluded}
-            if req.decided
-            else {RecordState.md_processed}
-        )
+        decided_states = {
+            RecordState.rev_prescreen_included,
+            RecordState.rev_prescreen_excluded,
+        }
+        if req.decided:
+            wanted_states = decided_states
+        else:
+            wanted_states = {RecordState.md_processed}
+            if req.include_decided:
+                wanted_states |= decided_states
         prescreen_records = [
             r
             for r in records_dict.values()
@@ -321,7 +329,7 @@ class PrescreenHandler(BaseHandler):
         formatted = []
         for r in prescreen_records[: req.limit]:
             payload = _format_queue_record(r)
-            if req.decided:
+            if r.get(Fields.STATUS) in decided_states:
                 payload["decision"] = (
                     "include"
                     if r.get(Fields.STATUS) == RecordState.rev_prescreen_included

@@ -176,11 +176,28 @@ test.describe('prescreen-2-reviewer', () => {
       timeout: 30_000,
     });
 
-    // Alice prescreens every record presented. Pattern: include, exclude,
+    // Leaving mid-round and coming back: the records already decided stay on
+    // the map, and the round keeps its size.
+    console.log('[prescreen-2r] Alice: leaving after one decision and coming back');
+    const progress = window.locator('[data-testid="prescreen-progress-text"]');
+    const roundSize = Number((await progress.textContent())?.match(/\/ (\d+) total/)?.[1]);
+    const firstId = await window.textContent('[data-testid="prescreen-record-id"]');
+    await prescreenDecide(60_000)(window, 'include');
+    await expect(progress).toHaveText(`1 decided / ${roundSize} total`);
+    await window.click('[data-testid="workflow-phase-launch"]');
+    // Unsaved decisions: the save-or-discard dialog stands in the way.
+    await clickWhenEnabled(window, '[data-testid="branch-switch-blocked-save"]', 30_000);
+    await progress.waitFor({ state: 'detached', timeout: 30_000 });
+    await clickWhenEnabled(window, '[data-testid="workflow-phase-review"]', 30_000);
+    await expect(progress).toHaveText(`1 decided / ${roundSize} total`, { timeout: 30_000 });
+    expect(await window.textContent('[data-testid="prescreen-record-id"]')).not.toBe(firstId);
+
+    // Alice prescreens every record presented. Pattern: include (above), exclude,
     // include, … so reviewers' decisions disagree on roughly half (Bob uses
     // the inverse pattern below).
     console.log('[prescreen-2r] Alice: deciding all records (include/exclude alternating)');
-    const aliceCounts = await prescreenAllRecords(window, ['include', 'exclude']);
+    const aliceCounts = await prescreenAllRecords(window, ['exclude', 'include']);
+    aliceCounts.included += 1; // the one decided before leaving
 
     // Wait for completion screen
     const aliceComplete = window.locator('[data-testid="prescreen-complete"]');

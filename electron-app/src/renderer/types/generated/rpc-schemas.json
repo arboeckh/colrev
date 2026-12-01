@@ -4228,6 +4228,11 @@
             "title": "Decided",
             "type": "boolean"
           },
+          "include_decided": {
+            "default": false,
+            "title": "Include Decided",
+            "type": "boolean"
+          },
           "limit": {
             "default": 50,
             "title": "Limit",
@@ -5563,6 +5568,11 @@
           "decided": {
             "default": false,
             "title": "Decided",
+            "type": "boolean"
+          },
+          "include_decided": {
+            "default": false,
+            "title": "Include Decided",
             "type": "boolean"
           },
           "limit": {

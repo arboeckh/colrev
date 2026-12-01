@@ -164,6 +164,10 @@ Get records awaiting screening.
      - number
      - No
      - Max records to return (default: 50)
+   * - include_decided
+     - boolean
+     - No
+     - Also return the records already decided, each with its ``decision`` (default: false)
 
 **Returns:**
 

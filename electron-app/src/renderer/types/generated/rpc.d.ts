@@ -817,6 +817,7 @@ export interface GetPreprocessingSummaryResponse {
 export interface GetPrescreenQueueRequest {
   base_path?: string | null;
   decided?: boolean;
+  include_decided?: boolean;
   limit?: number;
   project_id: string;
   task_id?: string | null;
@@ -1001,6 +1002,7 @@ export interface CriterionInfo {
 export interface GetScreenQueueRequest {
   base_path?: string | null;
   decided?: boolean;
+  include_decided?: boolean;
   limit?: number;
   project_id: string;
   task_id?: string | null;
