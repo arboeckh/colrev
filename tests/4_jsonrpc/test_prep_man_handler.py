@@ -338,3 +338,123 @@ class TestPrepManUpdateRecordEndpoint:
         response = self.handler.handle_request(request)
         assert "error" in response
         assert "not found" in response["error"]["message"].lower()
+
+
+class TestPrepManExcludeRecordsEndpoint:
+    """Tests for the prep_man_exclude_records endpoint."""
+
+    @pytest.fixture(autouse=True)
+    def setup_project(self, tmp_path, mocker):
+        self.base_path = tmp_path
+        self.project_id = "prep_man_exclude_project"
+        self.test_dir = self.base_path / self.project_id
+        self.test_dir.mkdir()
+
+        mocker.patch(
+            "colrev.env.environment_manager.EnvironmentManager.get_name_mail_from_git",
+            return_value=("Test User", "test@example.com"),
+        )
+        mocker.patch.object(
+            colrev.constants.Filepaths,
+            "REGISTRY_FILE",
+            self.test_dir / "reg.json",
+        )
+
+        original_cwd = os.getcwd()
+        os.chdir(self.test_dir)
+        try:
+            colrev.ops.init.Initializer(
+                review_type="literature_review",
+                target_path=self.test_dir,
+                light=True,
+                example=False,
+            )
+        finally:
+            os.chdir(original_cwd)
+
+        self.attention_record_id, self.imported_record_id = _create_test_records(
+            self.test_dir
+        )
+        self.handler = JSONRPCHandler()
+
+    def _exclude(self, record_ids):
+        return self.handler.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "method": "prep_man_exclude_records",
+                "params": {
+                    "project_id": self.project_id,
+                    "base_path": str(self.base_path),
+                    "record_ids": record_ids,
+                },
+                "id": 1,
+            }
+        )
+
+    def _load_records(self):
+        original_cwd = os.getcwd()
+        os.chdir(self.test_dir)
+        try:
+            rm = colrev.review_manager.ReviewManager(
+                path_str=str(self.test_dir), force_mode=True
+            )
+            rm.get_status_operation()
+            return rm.dataset.load_records_dict()
+        finally:
+            os.chdir(original_cwd)
+
+    def test_exclude_moves_record_to_prescreen_excluded(self):
+        response = self._exclude([self.attention_record_id])
+
+        assert "error" not in response, f"Unexpected error: {response.get('error')}"
+        result = response["result"]
+        assert result["success"] is True
+        assert result["excluded_ids"] == [self.attention_record_id]
+        assert result["skipped"] == {}
+
+        record = self._load_records()[self.attention_record_id]
+        assert record[Fields.STATUS] == RecordState.rev_prescreen_excluded
+        assert record[Fields.PRESCREEN_EXCLUSION] == "excluded in manual preparation"
+        # colrev's prescreen_exclude drops the UNKNOWN placeholders.
+        assert Fields.TITLE not in record
+
+    def test_exclude_skips_records_in_other_states(self):
+        response = self._exclude(
+            [self.attention_record_id, self.imported_record_id, "missing_xyz"]
+        )
+
+        assert "error" not in response, f"Unexpected error: {response.get('error')}"
+        result = response["result"]
+        assert result["excluded_ids"] == [self.attention_record_id]
+        assert "md_needs_manual_preparation" in result["skipped"][self.imported_record_id]
+        assert result["skipped"]["missing_xyz"] == "not found"
+
+        records = self._load_records()
+        assert records[self.imported_record_id][Fields.STATUS] == RecordState.md_imported
+
+    def test_exclude_nothing_excludable_returns_error(self):
+        response = self._exclude([self.imported_record_id])
+        assert "error" in response
+        assert "md_needs_manual_preparation" in response["error"]["message"]
+
+    def test_exclude_empty_list_returns_error(self):
+        response = self._exclude([])
+        assert "error" in response
+        assert "record_ids" in response["error"]["message"].lower()
+
+    def test_excluded_record_counts_as_prescreen_excluded_in_status(self):
+        """colrev's status counts the record as prescreen-excluded and no
+        longer as needing manual preparation."""
+        self._exclude([self.attention_record_id])
+
+        original_cwd = os.getcwd()
+        os.chdir(self.test_dir)
+        try:
+            rm = colrev.review_manager.ReviewManager(
+                path_str=str(self.test_dir), force_mode=True
+            )
+            stats = rm.get_status_operation().review_manager.get_status_stats()
+            assert stats.currently.md_needs_manual_preparation == 0
+            assert stats.overall.rev_prescreen_excluded == 1
+        finally:
+            os.chdir(original_cwd)

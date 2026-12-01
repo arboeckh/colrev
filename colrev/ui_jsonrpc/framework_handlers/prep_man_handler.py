@@ -44,6 +44,23 @@ class PrepManUpdateRecordResponse(ProjectResponse):
     details: PrepManUpdateDetails
 
 
+class PrepManExcludeRecordsRequest(ProjectScopedRequest):
+    record_ids: List[str]
+
+
+class PrepManExcludeRecordsResponse(ProjectResponse):
+    operation: str
+    excluded_ids: List[str]
+    # Records in the request that were not excluded, with the reason
+    # (not found, or no longer in md_needs_manual_preparation).
+    skipped: Dict[str, str]
+
+
+# Stored in the record's prescreen_exclusion field, as colrev's own
+# prep-time exclusions do (e.g. "complementary material").
+PREP_MAN_EXCLUSION_REASON = "excluded in manual preparation"
+
+
 class PrepManHandler(BaseHandler):
     """Manual preparation JSON-RPC methods."""
 
@@ -150,6 +167,69 @@ class PrepManHandler(BaseHandler):
                 "remaining_defects": remaining_defects,
                 "message": "Record updated but still has quality defects",
             },
+        )
+
+    @rpc_method(
+        name="prep_man_exclude_records",
+        request=PrepManExcludeRecordsRequest,
+        response=PrepManExcludeRecordsResponse,
+        operation_type=OperationsType.prep_man,
+        writes=True,
+    )
+    def prep_man_exclude_records(
+        self, req: PrepManExcludeRecordsRequest
+    ) -> PrepManExcludeRecordsResponse:
+        """Exclude records that need manual preparation instead of fixing them.
+
+        The transition is colrev's own for manual preparation
+        (md_needs_manual_preparation -> rev_prescreen_excluded, as in the
+        export_man_prep package): the record leaves the pipeline before
+        dedupe and counts as excluded in the prescreen (PRISMA).
+        """
+        assert self.review_manager is not None
+
+        if not req.record_ids:
+            raise ValueError("record_ids parameter is required")
+
+        logger.info(
+            "Manual prep exclusion of %d record(s) in project %s",
+            len(req.record_ids), req.project_id,
+        )
+
+        self.review_manager.get_status_operation()
+        records_dict = self.review_manager.dataset.load_records_dict()
+
+        excluded: Dict[str, Dict[str, Any]] = {}
+        skipped: Dict[str, str] = {}
+        for record_id in dict.fromkeys(req.record_ids):
+            if record_id not in records_dict:
+                skipped[record_id] = "not found"
+                continue
+            record_dict = records_dict[record_id]
+            status = record_dict.get(Fields.STATUS)
+            if status != RecordState.md_needs_manual_preparation:
+                skipped[record_id] = (
+                    "not in md_needs_manual_preparation state "
+                    f"(current: {getattr(status, 'name', status)})"
+                )
+                continue
+            record = colrev.record.record_prep.PrepRecord(record_dict)
+            record.prescreen_exclude(reason=PREP_MAN_EXCLUSION_REASON)
+            excluded[record_id] = record.get_data()
+
+        if not excluded:
+            raise InvalidStateError(
+                "No record was excluded: "
+                + "; ".join(f"{rid}: {why}" for rid, why in skipped.items())
+            )
+
+        self.review_manager.dataset.save_records_dict(excluded, partial=True)
+
+        return PrepManExcludeRecordsResponse(
+            project_id=req.project_id,
+            operation="prep_man_exclude_records",
+            excluded_ids=list(excluded),
+            skipped=skipped,
         )
 
 

@@ -1,5 +1,6 @@
 /**
- * Results modal: "Needs Attention" paging after a fix, and dedupe after edits.
+ * Results modal: "Needs Attention" paging after a fix, excluding records,
+ * and dedupe after edits.
  *
  * The dialog teleports into `document.body` (reka-ui), so assertions run
  * against the document.
@@ -20,8 +21,10 @@ vi.mock('@/components/preprocessing/RecordEditDialog.vue', () => ({
   default: {
     name: 'RecordEditDialog',
     props: ['open', 'projectId', 'recordId'],
-    emits: ['update:open', 'record-updated'],
-    template: '<button data-testid="fake-edit-save" @click="$emit(\'record-updated\')" />',
+    emits: ['update:open', 'record-updated', 'record-excluded'],
+    template:
+      '<div><button data-testid="fake-edit-save" @click="$emit(\'record-updated\')" />' +
+      '<button data-testid="fake-edit-exclude" @click="$emit(\'record-excluded\')" /></div>',
   },
 }));
 
@@ -133,5 +136,114 @@ describe('PreprocessingResultsModal', () => {
       expect.stringContaining('Deduplication'),
       expect.stringContaining('dedupe exploded'),
     );
+  });
+
+  describe('excluding records that need attention', () => {
+    let remaining: string[];
+
+    beforeEach(() => {
+      remaining = ['r1', 'r2', 'r3'];
+      ctx.mock.rpc.on('get_records', (params) => {
+        const { filters } = params as { filters: { status?: string } };
+        const records =
+          filters.status === 'md_needs_manual_preparation'
+            ? remaining.map((id) => ({ ...record(Number(id.slice(1))), ID: id }))
+            : [];
+        return {
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          total_count: records.length,
+          records,
+        } as never;
+      });
+      ctx.mock.rpc.on('prep_man_exclude_records', (params) => {
+        const ids = (params as { record_ids: string[] }).record_ids;
+        remaining = remaining.filter((id) => !ids.includes(id));
+        return {
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          operation: 'prep_man_exclude_records',
+          excluded_ids: ids,
+          skipped: {},
+        } as never;
+      });
+    });
+
+    it('excludes a single record from its row without opening the editor', async () => {
+      await mountModal();
+
+      body('attention-exclude-1')?.click();
+      await flushPromises();
+
+      const calls = ctx.mock.rpc.callsTo('prep_man_exclude_records');
+      expect(calls).toHaveLength(1);
+      expect(calls[0].params.record_ids).toEqual(['r2']);
+      expect(document.body.textContent).not.toContain('Title 2');
+      expect(document.body.textContent).toContain('Title 1');
+      // Exclusion needs no dedupe on close.
+      expect(body('results-dedupe-pending')).toBeNull();
+    });
+
+    it('excludes the selected records together', async () => {
+      await mountModal();
+      expect(body('attention-exclude-selected')).toBeNull();
+
+      body('attention-select-0')?.click();
+      body('attention-select-2')?.click();
+      await flushPromises();
+      expect(body('attention-exclude-selected')?.textContent).toContain('(2)');
+
+      body('attention-exclude-selected')?.click();
+      await flushPromises();
+
+      expect(ctx.mock.rpc.callsTo('prep_man_exclude_records')[0].params.record_ids).toEqual([
+        'r1',
+        'r3',
+      ]);
+      expect(remaining).toEqual(['r2']);
+      expect(body('attention-exclude-selected')).toBeNull();
+    });
+
+    it('selects every record on the page from the header', async () => {
+      await mountModal();
+
+      body('attention-select-all')?.click();
+      await flushPromises();
+      body('attention-exclude-selected')?.click();
+      await flushPromises();
+
+      expect(ctx.mock.rpc.callsTo('prep_man_exclude_records')[0].params.record_ids).toEqual([
+        'r1',
+        'r2',
+        'r3',
+      ]);
+      expect(document.body.textContent).toContain('All records are ready!');
+    });
+
+    it('reloads the list when the record is excluded from the editor', async () => {
+      await mountModal();
+      remaining = ['r1'];
+
+      body('fake-edit-exclude')?.click();
+      await flushPromises();
+
+      expect(document.body.textContent).not.toContain('Title 3');
+    });
+
+    it('shows a failed exclusion', async () => {
+      ctx.mock.rpc.on('prep_man_exclude_records', () => {
+        throw new Error('exclusion exploded');
+      });
+      const error = vi.spyOn(useNotificationsStore(), 'error');
+      await mountModal();
+
+      body('attention-exclude-0')?.click();
+      await flushPromises();
+
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('Excluding'),
+        expect.stringContaining('exclusion exploded'),
+      );
+    });
   });
 });

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { ChevronLeft, ChevronRight, Loader2, ExternalLink, AlertCircle, CheckCircle2, Pencil, Copy } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Loader2, ExternalLink, AlertCircle, CheckCircle2, Pencil, Copy, Ban } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -110,6 +111,7 @@ async function loadReadyRecords() {
 
 async function loadAttentionRecords() {
   if (!props.projectId) return;
+  selectedAttentionIds.value = new Set();
 
   isLoadingAttention.value = true;
   try {
@@ -256,6 +258,66 @@ function onRecordUpdated() {
   loadAttentionRecords();
 }
 
+// Records that need attention can be excluded instead of fixed: colrev moves
+// them from md_needs_manual_preparation to rev_prescreen_excluded, so they
+// skip dedupe and count as excluded in the prescreen (PRISMA).
+const selectedAttentionIds = ref<Set<string>>(new Set());
+const excludingIds = ref<Set<string>>(new Set());
+const isExcluding = computed(() => excludingIds.value.size > 0);
+
+const allAttentionSelected = computed(
+  () =>
+    attentionRecords.value.length > 0 &&
+    attentionRecords.value.every((r) => selectedAttentionIds.value.has(r.ID)),
+);
+
+function setAttentionSelected(recordId: string, selected: boolean) {
+  const next = new Set(selectedAttentionIds.value);
+  if (selected) next.add(recordId);
+  else next.delete(recordId);
+  selectedAttentionIds.value = next;
+}
+
+function setAllAttentionSelected(selected: boolean) {
+  selectedAttentionIds.value = selected
+    ? new Set(attentionRecords.value.map((r) => r.ID))
+    : new Set();
+}
+
+async function excludeRecords(recordIds: string[]) {
+  if (!props.projectId || recordIds.length === 0 || isExcluding.value) return;
+  excludingIds.value = new Set(recordIds);
+  try {
+    const response = await backend.call('prep_man_exclude_records', {
+      project_id: props.projectId,
+      record_ids: recordIds,
+    });
+    const count = response.excluded_ids.length;
+    notifications.success(
+      count === 1 ? 'Record excluded' : `${count} records excluded`,
+      'Excluded records are counted as excluded in the prescreen.',
+    );
+    const skipped = Object.keys(response.skipped ?? {});
+    if (skipped.length > 0) {
+      notifications.warning(
+        `${skipped.length} record${skipped.length === 1 ? ' was' : 's were'} not excluded`,
+        'They no longer need attention.',
+      );
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    notifications.error('Excluding records failed', message);
+  } finally {
+    excludingIds.value = new Set();
+    selectedAttentionIds.value = new Set();
+    await loadAttentionRecords();
+  }
+}
+
+function onRecordExcluded() {
+  loadAttentionRecords();
+}
+
 function getOriginSources(record: Record): string[] {
   const origins = record.colrev_origin;
   if (!Array.isArray(origins)) return [];
@@ -337,16 +399,44 @@ function truncate(text: string | undefined, maxLength: number): string {
             </div>
 
             <!-- Records table -->
-            <div v-else class="border rounded-lg overflow-hidden">
+            <template v-else>
+            <div class="flex items-center justify-between gap-4 mb-2 min-h-8">
+              <p class="text-xs text-muted-foreground">
+                Fix a record by clicking it, or exclude it: excluded records skip
+                deduplication and count as excluded in the prescreen.
+              </p>
+              <Button
+                v-if="selectedAttentionIds.size > 0"
+                variant="outline"
+                size="sm"
+                class="shrink-0 text-destructive hover:text-destructive"
+                :disabled="isExcluding"
+                data-testid="attention-exclude-selected"
+                @click="excludeRecords([...selectedAttentionIds])"
+              >
+                <Loader2 v-if="isExcluding" class="h-4 w-4 mr-1 animate-spin" />
+                <Ban v-else class="h-4 w-4 mr-1" />
+                Exclude selected ({{ selectedAttentionIds.size }})
+              </Button>
+            </div>
+            <div class="border rounded-lg overflow-hidden">
               <table class="w-full text-sm" data-testid="attention-records-table">
                 <thead class="bg-muted/50">
                   <tr>
+                    <th class="pl-4 py-3 w-8">
+                      <Checkbox
+                        :model-value="allAttentionSelected"
+                        aria-label="Select all records on this page"
+                        data-testid="attention-select-all"
+                        @update:model-value="(v) => setAllAttentionSelected(v === true)"
+                      />
+                    </th>
                     <th class="px-4 py-3 text-left font-medium w-16">#</th>
                     <th class="px-4 py-3 text-left font-medium">Title</th>
                     <th class="px-4 py-3 text-left font-medium w-48">Authors</th>
                     <th class="px-4 py-3 text-left font-medium w-20">Year</th>
                     <th class="px-4 py-3 text-left font-medium w-32">Type</th>
-                    <th class="px-4 py-3 text-left font-medium w-16"></th>
+                    <th class="px-4 py-3 text-left font-medium w-36"></th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-border">
@@ -357,6 +447,14 @@ function truncate(text: string | undefined, maxLength: number): string {
                     :data-testid="`attention-record-row-${index}`"
                     @click="openEditDialog(record.ID)"
                   >
+                    <td class="pl-4 py-3" @click.stop>
+                      <Checkbox
+                        :model-value="selectedAttentionIds.has(record.ID)"
+                        :aria-label="`Select ${record.ID}`"
+                        :data-testid="`attention-select-${index}`"
+                        @update:model-value="(v) => setAttentionSelected(record.ID, v === true)"
+                      />
+                    </td>
                     <td class="px-4 py-3 text-muted-foreground">
                       {{ (attentionCurrentPage - 1) * pageSize + index + 1 }}
                     </td>
@@ -394,12 +492,27 @@ function truncate(text: string | undefined, maxLength: number): string {
                       </Badge>
                     </td>
                     <td class="px-4 py-3 text-muted-foreground">
-                      <Pencil class="h-4 w-4" />
+                      <div class="flex items-center justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          class="h-7 px-2 text-destructive hover:text-destructive"
+                          :disabled="isExcluding"
+                          :data-testid="`attention-exclude-${index}`"
+                          @click.stop="excludeRecords([record.ID])"
+                        >
+                          <Loader2 v-if="excludingIds.has(record.ID)" class="h-4 w-4 mr-1 animate-spin" />
+                          <Ban v-else class="h-4 w-4 mr-1" />
+                          Exclude
+                        </Button>
+                        <Pencil class="h-4 w-4" />
+                      </div>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
+            </template>
           </div>
 
             <!-- Pagination -->
@@ -672,5 +785,6 @@ function truncate(text: string | undefined, maxLength: number): string {
     :project-id="props.projectId"
     :record-id="selectedRecordId"
     @record-updated="onRecordUpdated"
+    @record-excluded="onRecordExcluded"
   />
 </template>
