@@ -49,7 +49,6 @@ const formData = ref({
 });
 
 const touchedName = ref(false);
-const touchedExplanation = ref(false);
 
 // Reset form data when criterion prop changes
 watch(() => props.criterion, (newCriterion) => {
@@ -71,15 +70,12 @@ const nameError = computed(() => {
   return "Names can't contain ';' or '='; they separate criteria in each record's screening result.";
 });
 
+// The explanation is optional: a criterion's name often says enough.
 const isFormValid = computed(() => {
   if (props.mode === 'add') {
-    return (
-      formData.value.name.trim() &&
-      !nameError.value &&
-      formData.value.explanation.trim()
-    );
+    return !!formData.value.name.trim() && !nameError.value;
   }
-  return formData.value.explanation.trim();
+  return true;
 });
 
 function toggleEdit() {
@@ -128,7 +124,6 @@ function cancel() {
       criterion_type: 'inclusion_criterion',
     };
     touchedName.value = false;
-    touchedExplanation.value = false;
     emit('cancel');
   }
 }
@@ -157,7 +152,12 @@ function cancel() {
             {{ criterion?.criterion_type === 'inclusion_criterion' ? 'Inclusion' : 'Exclusion' }}
           </Badge>
         </div>
-        <p class="text-sm text-muted-foreground">{{ criterion?.explanation }}</p>
+        <p
+          v-if="criterion?.explanation"
+          class="text-sm text-muted-foreground"
+        >
+          {{ criterion.explanation }}
+        </p>
         <p v-if="criterion?.comment" class="text-xs text-muted-foreground mt-1">
           {{ criterion?.comment }}
         </p>
@@ -209,16 +209,14 @@ function cancel() {
       </div>
 
       <div>
-        <label class="text-sm font-medium">Explanation <span class="text-destructive">*</span></label>
+        <label class="text-sm font-medium">Explanation (optional)</label>
         <Textarea
           v-model="formData.explanation"
           placeholder="Explain how this criterion should be applied..."
           rows="3"
           data-testid="criterion-explanation-input"
           class="mt-1.5"
-          @blur="touchedExplanation = true"
         />
-        <p v-if="touchedExplanation && !formData.explanation.trim()" class="text-xs text-destructive mt-1">Required</p>
       </div>
 
       <div>

@@ -189,3 +189,32 @@ describe('InlineCriterionEditor — criterion names', () => {
     expect(wrapper.emitted('save')).toHaveLength(1);
   });
 });
+
+describe('InlineCriterionEditor — optional explanation', () => {
+  beforeEach(() => {
+    setupRendererTest();
+  });
+
+  it('adds a criterion with only a name', async () => {
+    const wrapper = mount(InlineCriterionEditor, { props: { mode: 'add' } });
+    await wrapper.get('[data-testid="criterion-name-input"]').setValue('rct');
+
+    expect(wrapper.get('[data-testid="criterion-save-btn"]').attributes('disabled')).toBeUndefined();
+    await wrapper.get('[data-testid="criterion-save-btn"]').trigger('click');
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ name: 'rct', explanation: '' });
+  });
+
+  it('saves an edit that clears the explanation', async () => {
+    const wrapper = mount(InlineCriterionEditor, {
+      props: {
+        mode: 'view',
+        criterion: { name: 'english', explanation: 'English only', criterion_type: 'inclusion_criterion' },
+      },
+    });
+    await wrapper.get('[data-testid="criterion-view-english"]').trigger('click');
+    await wrapper.get('[data-testid="criterion-explanation-input"]').setValue('');
+
+    await wrapper.get('[data-testid="criterion-save-btn"]').trigger('click');
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ explanation: '' });
+  });
+});

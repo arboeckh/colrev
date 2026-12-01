@@ -128,6 +128,37 @@ class TestScreeningCriteria:
         assert "adult_population" in criteria
         assert criteria["adult_population"]["explanation"] == "Adults only"
 
+    def test_explanation_is_optional(self, handler, params) -> None:
+        response = _request(
+            handler,
+            "add_screening_criterion",
+            {**params, "name": "rct", "criterion_type": "inclusion_criterion"},
+        )
+        assert "error" not in response
+
+        criteria = _request(handler, "get_screening_criteria", params)["result"]["criteria"]
+        assert criteria["rct"]["explanation"] == ""
+
+    def test_update_can_clear_the_explanation(self, handler, params) -> None:
+        _request(
+            handler,
+            "add_screening_criterion",
+            {
+                **params,
+                "name": "english",
+                "explanation": "English language",
+                "criterion_type": "inclusion_criterion",
+            },
+        )
+        _request(
+            handler,
+            "update_screening_criterion",
+            {**params, "criterion_name": "english", "explanation": ""},
+        )
+
+        criteria = _request(handler, "get_screening_criteria", params)["result"]["criteria"]
+        assert criteria["english"]["explanation"] == ""
+
     def test_the_definition_and_the_criteria_endpoints_agree(self, handler, params) -> None:
         _request(
             handler,

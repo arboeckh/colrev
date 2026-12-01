@@ -80,7 +80,9 @@ class GetScreeningCriteriaResponse(ProjectResponse):
 
 class AddScreeningCriterionRequest(ProjectScopedRequest):
     name: str
-    explanation: str
+    # Optional: a criterion's name often says enough. colrev's ScreenCriterion
+    # requires a string, so a missing explanation is stored as "".
+    explanation: str = ""
     criterion_type: str
     comment: Optional[str] = None
 
@@ -320,8 +322,6 @@ class ReviewDefinitionHandler(BaseHandler):
         assert self.review_manager is not None
 
         _validate_criterion_name(req.name)
-        if not req.explanation:
-            raise ValueError("explanation parameter is required")
         if not req.criterion_type:
             raise ValueError("criterion_type parameter is required")
 
@@ -340,7 +340,7 @@ class ReviewDefinitionHandler(BaseHandler):
             )
 
         criterion = ScreenCriterion(
-            explanation=req.explanation,
+            explanation=req.explanation.strip(),
             comment=req.comment,
             criterion_type=criterion_type,
         )
