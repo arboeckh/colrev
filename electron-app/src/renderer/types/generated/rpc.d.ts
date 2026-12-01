@@ -1374,6 +1374,24 @@ export interface PrepResponse {
   [k: string]: unknown;
 }
 
+export interface PrepManExcludeRecordsRequest {
+  base_path?: string | null;
+  project_id: string;
+  record_ids: string[];
+  verbose?: boolean;
+}
+
+export interface PrepManExcludeRecordsResponse {
+  excluded_ids: string[];
+  operation: string;
+  project_id: string;
+  skipped: {
+    [k: string]: string;
+  };
+  success?: true;
+  [k: string]: unknown;
+}
+
 export interface PrepManUpdateRecordRequest {
   base_path?: string | null;
   fields: {
@@ -2081,6 +2099,10 @@ export interface RPCMethods {
   "prep": {
     params: PrepRequest;
     result: PrepResponse;
+  };
+  "prep_man_exclude_records": {
+    params: PrepManExcludeRecordsRequest;
+    result: PrepManExcludeRecordsResponse;
   };
   "prep_man_update_record": {
     params: PrepManUpdateRecordRequest;

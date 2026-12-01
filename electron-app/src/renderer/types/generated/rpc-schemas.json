@@ -7635,6 +7635,91 @@
       "timeout_class": "slow",
       "writes": true
     },
+    "prep_man_exclude_records": {
+      "request": {
+        "additionalProperties": false,
+        "properties": {
+          "base_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Path"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "record_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Record Ids",
+            "type": "array"
+          },
+          "verbose": {
+            "default": false,
+            "title": "Verbose",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "record_ids"
+        ],
+        "title": "PrepManExcludeRecordsRequest",
+        "type": "object"
+      },
+      "requires_project": true,
+      "response": {
+        "additionalProperties": true,
+        "properties": {
+          "excluded_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Excluded Ids",
+            "type": "array"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "skipped": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "object"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "operation",
+          "excluded_ids",
+          "skipped"
+        ],
+        "title": "PrepManExcludeRecordsResponse",
+        "type": "object"
+      },
+      "timeout_class": "slow",
+      "writes": true
+    },
     "prep_man_update_record": {
       "request": {
         "additionalProperties": false,

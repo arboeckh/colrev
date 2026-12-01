@@ -31,7 +31,8 @@ and commits); `analyze_merge` stays read-only (analysis restores repo state).
 ## Flags confirmed (writes=True)
 
 init_project, delete_project, commit_changes, discard_changes,
-reset_to_remote, load, prep, dedupe, pdf_prep, prep_man_update_record, data,
+reset_to_remote, load, prep, dedupe, pdf_prep, prep_man_update_record,
+prep_man_exclude_records, data,
 save_data_extraction,
 configure_structured_endpoint, search, add_source, upload_search_file,
 remove_source, update_source, update_record, prescreen_record, prescreen,

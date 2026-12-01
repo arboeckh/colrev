@@ -1,5 +1,5 @@
 /**
- * Record edit dialog: clearing a field, and a failed load.
+ * Record edit dialog: clearing a field, excluding the record, and a failed load.
  *
  * The dialog teleports into `document.body` (reka-ui), so assertions run
  * against the document.
@@ -100,6 +100,45 @@ describe('RecordEditDialog', () => {
       title: 'New title',
       booktitle: null,
     });
+  });
+
+  it('excludes the record instead of saving it, and reports the exclusion', async () => {
+    ctx.mock.rpc
+      .on('get_record', { success: true, project_id: TEST_PROJECT_ID, record: RECORD } as never)
+      .on('prep_man_exclude_records', {
+        success: true,
+        project_id: TEST_PROJECT_ID,
+        operation: 'prep_man_exclude_records',
+        excluded_ids: ['Smith2020'],
+        skipped: {},
+      } as never);
+    await mountDialog();
+
+    el('record-edit-exclude-button')!.click();
+    await flushPromises();
+
+    const calls = ctx.mock.rpc.callsTo('prep_man_exclude_records');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].params.record_ids).toEqual(['Smith2020']);
+    expect(ctx.mock.rpc.callsTo('prep_man_update_record')).toHaveLength(0);
+    expect(wrapper!.emitted('record-excluded')).toHaveLength(1);
+    const openEvents = wrapper!.emitted('update:open') ?? [];
+    expect(openEvents[openEvents.length - 1]).toEqual([false]);
+  });
+
+  it('shows a failed exclusion and stays open', async () => {
+    ctx.mock.rpc
+      .on('get_record', { success: true, project_id: TEST_PROJECT_ID, record: RECORD } as never)
+      .on('prep_man_exclude_records', () => {
+        throw new Error('not in md_needs_manual_preparation state');
+      });
+    await mountDialog();
+
+    el('record-edit-exclude-button')!.click();
+    await flushPromises();
+
+    expect(document.body.textContent).toContain('Failed to exclude record');
+    expect(wrapper!.emitted('record-excluded')).toBeUndefined();
   });
 
   it('does not count an untouched empty field as a change', async () => {

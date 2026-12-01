@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
-import { Loader2, AlertTriangle, Check } from 'lucide-vue-next';
+import { Loader2, AlertTriangle, Check, Ban } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -26,6 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void;
   (e: 'record-updated'): void;
+  (e: 'record-excluded'): void;
 }>();
 
 const backend = useBackendStore();
@@ -34,6 +35,7 @@ const notifications = useNotificationsStore();
 const record = ref<Record | null>(null);
 const isLoading = ref(false);
 const isSaving = ref(false);
+const isExcluding = ref(false);
 const saveError = ref<string | null>(null);
 
 // Editable field values
@@ -235,6 +237,30 @@ function getChangedFields(): globalThis.Record<string, string | null> {
 const hasChanges = computed(() => {
   return Object.keys(getChangedFields()).length > 0;
 });
+
+// Exclude instead of fixing: the record leaves manual preparation as
+// prescreen-excluded (colrev's md_needs_manual_preparation ->
+// rev_prescreen_excluded). Unsaved edits are dropped.
+async function excludeRecord() {
+  if (!props.projectId || !props.recordId) return;
+
+  isExcluding.value = true;
+  saveError.value = null;
+  try {
+    await backend.call('prep_man_exclude_records', {
+      project_id: props.projectId,
+      record_ids: [props.recordId],
+    });
+    notifications.success('Record excluded', 'Excluded records are counted as excluded in the prescreen.');
+    emit('record-excluded');
+    isOpen.value = false;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    saveError.value = `Failed to exclude record: ${message}`;
+  } finally {
+    isExcluding.value = false;
+  }
+}
 
 async function saveChanges() {
   if (!props.projectId || !props.recordId || !hasChanges.value) return;
@@ -441,11 +467,22 @@ watch(
 
       <!-- Footer -->
       <DialogFooter v-if="record && !isLoading">
+        <Button
+          variant="outline"
+          class="sm:mr-auto text-destructive hover:text-destructive"
+          :disabled="isSaving || isExcluding"
+          data-testid="record-edit-exclude-button"
+          @click="excludeRecord"
+        >
+          <Loader2 v-if="isExcluding" class="h-4 w-4 mr-1 animate-spin" />
+          <Ban v-else class="h-4 w-4 mr-1" />
+          Exclude record
+        </Button>
         <Button variant="outline" data-testid="record-edit-cancel-button" @click="isOpen = false">
           Cancel
         </Button>
         <Button
-          :disabled="!hasChanges || isSaving"
+          :disabled="!hasChanges || isSaving || isExcluding"
           data-testid="record-edit-save-button"
           @click="saveChanges"
         >

@@ -40,6 +40,7 @@ AUDITED_WRITERS = {
     "pdf_get",
     "pdf_prep",
     "prep",
+    "prep_man_exclude_records",
     "prep_man_update_record",
     "prescreen",
     "prescreen_record",
