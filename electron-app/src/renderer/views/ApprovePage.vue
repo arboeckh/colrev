@@ -11,7 +11,13 @@ import { usePendingChangesStore } from '@/stores/pendingChanges';
 import { useConnectionStore } from '@/stores/connection';
 import { useSyncGate } from '@/composables/useSyncGate';
 import { ensureWorkingBranch } from '@/composables/useManagedTaskAccess';
-import { approvalFunnel, unapprovedSummary } from '@/lib/approval';
+import {
+  approvalFunnel,
+  approvedRecordCount,
+  unapprovedRecordCount,
+  unapprovedSubject,
+  unapprovedSummary,
+} from '@/lib/approval';
 
 const router = useRouter();
 const projects = useProjectsStore();
@@ -36,13 +42,11 @@ const summary = computed(() =>
 
 const funnel = computed(() => approvalFunnel(git.branchDelta));
 
-// Records already in the approved version that reached the end of the review.
-const approvedSynthesizedCount = computed(() => {
-  const currently = projects.currentStatus?.currently;
-  if (!currently) return 0;
-  const deltaNew = git.branchDelta?.delta_by_state?.rev_synthesized ?? 0;
-  return Math.max(0, (currently.rev_synthesized ?? 0) - deltaNew);
-});
+const unapprovedCount = computed(() => unapprovedRecordCount(git.branchDelta));
+const approvedCount = computed(() => approvedRecordCount(git.branchDelta));
+const approveLabel = computed(() =>
+  unapprovedCount.value ? `Approve ${unapprovedSubject(git.branchDelta)}` : 'Approve changes',
+);
 
 const isApproving = ref(false);
 
@@ -109,13 +113,20 @@ async function approve() {
           class="rounded-md border border-border p-4 space-y-4"
           data-testid="approve-pending"
         >
-          <div class="flex items-baseline gap-2">
+          <div v-if="unapprovedCount" class="flex items-baseline gap-2">
             <span class="text-2xl font-semibold" data-testid="approve-unapproved-count">
-              {{ summary.unapprovedCommits }}
+              {{ unapprovedCount }}
             </span>
             <span class="text-sm text-muted-foreground">
-              change{{ summary.unapprovedCommits !== 1 ? 's' : '' }} not approved yet
+              record{{ unapprovedCount !== 1 ? 's' : '' }} not approved yet
             </span>
+          </div>
+          <div v-else class="space-y-1" data-testid="approve-unapproved-other">
+            <p class="text-sm">Changes not approved yet</p>
+            <p v-if="unapprovedCount === 0" class="text-xs text-muted-foreground">
+              No record is new or has moved on. The changes are to something else, such as
+              the definition, the settings or record details.
+            </p>
           </div>
 
           <p v-if="summary.unsavedChanges > 0" class="text-xs text-muted-foreground" data-testid="approve-unsaved-note">
@@ -123,10 +134,10 @@ async function approve() {
             saved first.
           </p>
 
-          <div class="text-sm text-muted-foreground">
-            <span v-if="approvedSynthesizedCount > 0">
-              <span class="text-foreground font-medium">{{ approvedSynthesizedCount }}</span>
-              record{{ approvedSynthesizedCount !== 1 ? 's' : '' }} already in the approved version.
+          <div v-if="approvedCount !== null" class="text-sm text-muted-foreground" data-testid="approve-approved-count">
+            <span v-if="approvedCount > 0">
+              <span class="text-foreground font-medium">{{ approvedCount }}</span>
+              record{{ approvedCount !== 1 ? 's' : '' }} already in the approved version.
             </span>
             <span v-else>No records in the approved version yet.</span>
           </div>
@@ -168,7 +179,7 @@ async function approve() {
             >
               <Loader2 v-if="isApproving" class="h-4 w-4 mr-2 animate-spin" />
               <ShieldCheck v-else class="h-4 w-4 mr-2" />
-              {{ isApproving ? 'Approving…' : `Approve ${summary.unapprovedCommits} change${summary.unapprovedCommits !== 1 ? 's' : ''}` }}
+              {{ isApproving ? 'Approving…' : approveLabel }}
             </Button>
             <p v-if="syncGate.isBlocked.value" class="text-xs text-amber-600" data-testid="approve-sync-blocked">
               {{ syncGate.message.value }}

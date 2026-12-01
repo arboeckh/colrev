@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import {
   setupRendererTest,
+  branchDeltaResponse,
   reviewDefinitionResponse,
   makeProjectStatus,
   TEST_PROJECT_ID,
@@ -122,6 +123,7 @@ describe('ProjectOverview — approval', () => {
     const wrapper = await mountPage();
     expect(wrapper.find('[data-testid="overview-all-approved"]').exists()).toBe(true);
 
+    useGitStore().branchDelta = branchDeltaResponse({ new_record_count: 12 });
     // Save: dev moves one commit ahead of main, and main pushes the new snapshot.
     ctx.mock.git.revListCount.mockImplementation(async (_path, from) => ({
       success: true,
@@ -143,7 +145,7 @@ describe('ProjectOverview — approval', () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="overview-unapproved"]').text()).toBe(
-      '1 change not approved yet',
+      '12 records not approved yet',
     );
     // Nothing left to run in the pipeline: the header leads to Approve.
     expect(wrapper.get('[data-testid="cta"]').text()).toBe('Continue to Approve');
