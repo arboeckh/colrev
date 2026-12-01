@@ -19,6 +19,9 @@ import { useSyncStore } from '@/stores/sync';
 import type { ManagedReviewTask } from '@/types/generated/rpc';
 import ManagedReviewLaunchPanel from './ManagedReviewLaunchPanel.vue';
 
+const routerPush = vi.fn();
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }));
+
 vi.mock('@/components/review-definition', () => ({
   CriteriaList: { name: 'CriteriaList', template: '<div />' },
 }));
@@ -66,6 +69,7 @@ let bobCompleted: number;
 
 beforeEach(() => {
   bobCompleted = 0;
+  routerPush.mockReset();
   ctx = setupRendererTest();
   ctx.openProject();
   ctx.setGitState({ branch: 'dev', remoteUrl: null });
@@ -253,6 +257,66 @@ describe('ManagedReviewLaunchPanel', () => {
         'Finished by alice — 10 decisions applied',
       );
       expect(wrapper.text()).not.toContain('Reconciled by');
+    });
+
+    // BOE-1014: finishing alone lands on Launch, where readiness says "no
+    // records are ready" — true of a new round, but it read as a warning to
+    // complete the earlier steps, above a launch form that could launch nothing.
+    it('says the step is done once finished, and offers the next step', async () => {
+      ctx.mock.rpc
+        .on('list_managed_review_tasks', (p) =>
+          tasksResponse(p.kind, p.kind === 'prescreen' ? [soloTask('completed', 10)] : []),
+        )
+        .on('get_managed_review_task_readiness', (p) => ({
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          kind: p.kind,
+          ready: false,
+          current_branch: 'dev',
+          eligible_count: 0,
+          eligible_record_ids: [],
+          eligible_state: 'md_processed',
+          issues: ['No records are ready for managed prescreen review.'],
+          tracking: {} as never,
+        }));
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.get('[data-testid="round-done"]').text()).toContain('prescreened');
+      expect(wrapper.text()).not.toContain('Not ready');
+      expect(wrapper.text()).not.toContain('Complete the earlier steps first');
+      expect(wrapper.find('[data-testid="launch-managed-task-btn"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="solo-finished-summary"]').exists()).toBe(true);
+
+      const next = wrapper.get('[data-testid="round-done-next-btn"]');
+      expect(next.text()).toContain('Continue to PDFs');
+      await next.trigger('click');
+      expect(routerPush).toHaveBeenCalledWith(`/project/${TEST_PROJECT_ID}/pdfs`);
+    });
+
+    it('offers a new round again once new records are eligible', async () => {
+      ctx.mock.rpc
+        .on('list_managed_review_tasks', (p) =>
+          tasksResponse(p.kind, p.kind === 'prescreen' ? [soloTask('completed', 10)] : []),
+        )
+        .on('get_managed_review_task_readiness', (p) => ({
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          kind: p.kind,
+          ready: true,
+          current_branch: 'dev',
+          eligible_count: 3,
+          eligible_record_ids: ['R1', 'R2', 'R3'],
+          eligible_state: 'md_processed',
+          issues: [],
+          tracking: {} as never,
+        }));
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.find('[data-testid="round-done"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="launch-managed-task-btn"]').exists()).toBe(true);
+      expect(wrapper.text()).toContain('3 eligible records');
     });
   });
 
