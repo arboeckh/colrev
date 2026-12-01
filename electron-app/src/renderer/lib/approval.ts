@@ -11,7 +11,7 @@ export type UnapprovedSummary =
   /** No `dev` branch: the approved version is all there is. */
   | { kind: 'no-working-copy' }
   /** Saved work on the working copy that the approved version lacks. */
-  | { kind: 'pending'; unapprovedCommits: number; unsavedChanges: number }
+  | { kind: 'pending'; unsavedChanges: number }
   /** Nothing saved waits, but there are unsaved changes. */
   | { kind: 'unsaved-only'; unsavedChanges: number }
   | { kind: 'all-approved' };
@@ -23,16 +23,39 @@ export function unapprovedSummary(input: {
 }): UnapprovedSummary {
   if (!input.hasDevBranch) return { kind: 'no-working-copy' };
   if (input.unapprovedCommits > 0) {
-    return {
-      kind: 'pending',
-      unapprovedCommits: input.unapprovedCommits,
-      unsavedChanges: input.unsavedChanges,
-    };
+    return { kind: 'pending', unsavedChanges: input.unsavedChanges };
   }
   if (input.unsavedChanges > 0) {
     return { kind: 'unsaved-only', unsavedChanges: input.unsavedChanges };
   }
   return { kind: 'all-approved' };
+}
+
+/**
+ * Records that are new, moved on or gone since the approved version; null while
+ * unknown. This, not the number of commits, is what the pages call unapproved:
+ * a commit is how work is saved, and means nothing to whoever approves it.
+ */
+export function unapprovedRecordCount(delta: BranchDelta | null): number | null {
+  if (!delta) return null;
+  return delta.new_record_count + delta.changed_record_count + delta.removed_record_count;
+}
+
+/**
+ * The unapproved work, named: "129 records", or "Changes" when no record moved
+ * (settings, the definition, record details) or the count is not known.
+ */
+export function unapprovedSubject(delta: BranchDelta | null): string {
+  const count = unapprovedRecordCount(delta);
+  if (!count) return 'Changes';
+  return `${count} record${count !== 1 ? 's' : ''}`;
+}
+
+/** Records the approved version holds; null while unknown. */
+export function approvedRecordCount(delta: BranchDelta | null): number | null {
+  if (!delta) return null;
+  const working = Object.values(delta.source_branch_counts).reduce((sum, n) => sum + n, 0);
+  return working - delta.new_record_count + delta.removed_record_count;
 }
 
 // Records that got past each gate, by the state they are in now. A record
