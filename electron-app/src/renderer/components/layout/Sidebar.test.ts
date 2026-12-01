@@ -1,7 +1,8 @@
 /**
  * The sidebar's pipeline ends at Approve, and Release sits under it. Records
- * finished at the last step (data) are counted there, and what waits for
- * approval is counted on Approve once the pipeline has reached it.
+ * finished at the last step (data) are counted there while they are not
+ * approved yet, and what waits for approval is counted on Approve once the
+ * pipeline has reached it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
@@ -132,7 +133,36 @@ describe('Sidebar', () => {
     expect(wrapper.get('[data-testid="sidebar-approve"]').text()).toBe('Approve');
   });
 
-  it('counts records finished at data on the approved version too', async () => {
+  // "+n" means new, not approved yet. Once approved, the records finished at
+  // data are the review's result and nothing is new: no "+n" on Data.
+  it('has no count on Data once its records are approved', async () => {
+    useProjectsStore().currentProject!.status = makeProjectStatus({
+      total_records: 3,
+      currently: makeRecordCounts({ rev_synthesized: 3 }),
+      steps: [makeStatusStep('data', { state: 'complete' })],
+    });
+    const git = useGitStore();
+    git.branches = [{ name: 'main' }, { name: 'dev' }] as never;
+    git.devAheadOfMain = 0;
+    git.branchDelta = {
+      base_branch: 'main',
+      current_branch: 'dev',
+      source_branch: 'dev',
+      new_record_count: 0,
+      removed_record_count: 0,
+      changed_record_count: 0,
+      delta_by_state: {},
+      changed_by_state: {},
+      source_branch_counts: { rev_synthesized: 3 },
+    };
+
+    const wrapper = await mountSidebar();
+
+    expect(wrapper.get('[data-testid="sidebar-data"]').text()).toBe('Data');
+    expect(wrapper.get('[data-testid="sidebar-approve"]').text()).toBe('Approve');
+  });
+
+  it('has no count on Data on the approved version', async () => {
     ctx.setGitState({ branch: 'main' });
     useProjectsStore().currentProject!.status = makeProjectStatus({
       total_records: 2,
@@ -141,6 +171,18 @@ describe('Sidebar', () => {
 
     const wrapper = await mountSidebar();
 
-    expect(wrapper.get('[data-testid="sidebar-data"]').text()).toContain('+2');
+    expect(wrapper.get('[data-testid="sidebar-data"]').text()).toBe('Data');
+  });
+
+  it('still counts records a step passed on to the next', async () => {
+    ctx.setGitState({ branch: 'main' });
+    useProjectsStore().currentProject!.status = makeProjectStatus({
+      total_records: 4,
+      currently: makeRecordCounts({ rev_prescreen_included: 4 }),
+    });
+
+    const wrapper = await mountSidebar();
+
+    expect(wrapper.get('[data-testid="sidebar-prescreen"]').text()).toContain('+4');
   });
 });
