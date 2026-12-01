@@ -81,14 +81,16 @@ async function waitForBranchEquals(window: Page, name: string, timeout = 30_000)
 
 /**
  * The full two-sided divergence flow, driven end to end through the UI:
- * bob pushed first; alice edits the same field, tries to push, is told to
- * pull first (with a working "Pull now" toast action), the pull detects the
- * divergence, the semantic merge surfaces a field-level conflict dialog,
- * and resolving it produces a real merge commit that reaches the remote —
- * after which bob can fast-forward and sees alice's resolution.
+ * bob pushed first; alice edits the same field and saves, which commits it.
+ * The app already fetched bob's commit, so push is blocked and the pull
+ * button offers "Pull & merge"; the semantic merge surfaces a field-level
+ * conflict dialog, and resolving it produces a real merge commit that
+ * reaches the remote — after which bob can fast-forward and sees alice's
+ * resolution. (A push the remote rejects, with its "Pull first" toast, is
+ * covered by the git store's unit tests.)
  */
 test.describe('divergence-sync', () => {
-  test('push rejection, pull-now, conflict dialog, merged and pushed', async ({
+  test('diverged save, pull and merge, conflict dialog, merged and pushed', async ({
     workspace,
     electronApp,
     window,
@@ -138,31 +140,29 @@ test.describe('divergence-sync', () => {
     await objectivesInput.fill(ALICE_OBJECTIVES);
     await clickWhenEnabled(window, '[data-testid="save-definition-btn"]', 10_000);
 
-    // The save stages settings.json; the push button lights up once the
-    // invalidation seam reports the pending change.
-    await window.waitForSelector('[data-testid="push-button"]:not([disabled])', {
-      timeout: 30_000,
-    });
-    await workspace.markPhase(electronApp, 'alice-edited');
+    // The save commits settings.json itself. Bob's push was fetched when the
+    // project opened, so the app knows dev has diverged: push is blocked
+    // ("Pull first"), and the pull button offers to pull and merge.
+    const pullButton = window.locator('[data-testid="pull-button"]');
+    // Before the save, the same button offers a plain "Pull (1)".
+    await expect(pullButton).toContainText('Pull & merge', { timeout: 30_000 });
+    await expect(pullButton).toBeEnabled();
+    await expect(window.locator('[data-testid="push-button"]')).toBeDisabled();
 
-    // --- Push: auto-commits, then the remote rejects the non-fast-forward ---
-    await window.click('[data-testid="push-button"]');
-    const toast = window.getByText('Pull first', { exact: true });
-    await toast.waitFor({ state: 'visible', timeout: 60_000 });
-
-    // The rejection did not lose alice's work: it is committed locally.
+    // Alice's edit is not lost: it is committed locally, waiting to be merged.
     expect(git(aliceProject, ['status', '--porcelain'])).toBe('');
     const localSettings = JSON.parse(
       fs.readFileSync(path.join(aliceProject, 'settings.json'), 'utf-8'),
     );
     expect(localSettings.screen.explanation).toContain(ALICE_OBJECTIVES);
-    await workspace.markPhase(electronApp, 'push-rejected');
+    expect(git(aliceProject, ['log', '-1', '--format=%s'])).toBe('Update review definition');
+    await workspace.markPhase(electronApp, 'alice-edited');
 
-    // --- The toast's "Pull now" action drives the pull ----------------------
-    await window.getByRole('button', { name: 'Pull now' }).click();
+    // --- Pull & merge -------------------------------------------------------
+    await pullButton.click();
 
-    // ff-only pull fails as DIVERGED -> semantic analysis -> conflict dialog
-    // with the field-level both-changed conflict.
+    // Semantic analysis -> conflict dialog with the field-level both-changed
+    // conflict.
     await window.waitForSelector('[data-testid="conflict-resolution-dialog"]', {
       timeout: 60_000,
     });

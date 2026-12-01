@@ -150,6 +150,10 @@ describe('TestWorkspace', () => {
         .toString()
         .trim();
       expect(isBare).toBe('true');
+
+      // HEAD names `main`, as on GitHub, not the machine's init.defaultBranch.
+      const head = execSync('git symbolic-ref HEAD', { cwd: barePath }).toString().trim();
+      expect(head).toBe('refs/heads/main');
     });
 
     it('multiple projects per account get their own bare remote', () => {
