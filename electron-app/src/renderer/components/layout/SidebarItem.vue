@@ -83,18 +83,26 @@ const isGateStep = computed(() => props.step.stepKind === 'gate');
         : 'text-ink-600 hover:text-ink-900 hover:bg-card/60 border border-transparent',
     ]"
   >
-    <!-- Vertical line (behind the dot) -->
-    <div class="relative flex flex-col items-center w-5">
+    <!-- Vertical line (behind the dot). The column stretches over the item's
+         whole height, its padding and border included (-my-[9px] undoes py-2 and
+         the 1px border), so each segment runs to the item's edge and meets the
+         next item's segment without a gap. -->
+    <div
+      data-testid="sidebar-step-rail"
+      class="relative flex flex-col items-center justify-center w-5 self-stretch -my-[9px]"
+    >
       <!-- Line segment above -->
       <div
         v-if="!isFirst"
-        class="absolute bottom-1/2 w-px h-4 -translate-y-0.5"
+        data-testid="sidebar-step-line-above"
+        class="absolute top-0 bottom-1/2 w-px"
         :class="stepStatus === 'complete' ? 'bg-eucalyptus-600' : 'bg-sidebar-border'"
       />
       <!-- Line segment below -->
       <div
         v-if="!isLast"
-        class="absolute top-1/2 w-px h-4 translate-y-0.5"
+        data-testid="sidebar-step-line-below"
+        class="absolute top-1/2 bottom-0 w-px"
         :class="stepStatus === 'complete' ? 'bg-eucalyptus-600' : 'bg-sidebar-border'"
       />
 
@@ -129,7 +137,8 @@ const isGateStep = computed(() => props.step.stepKind === 'gate');
     </div>
 
     <!-- Label and count -->
-    <div class="flex flex-1 items-center justify-between min-w-0 pr-2">
+    <!-- min-h-5: the dot's height, which the rail no longer gives the row -->
+    <div class="flex flex-1 items-center justify-between min-w-0 min-h-5 pr-2">
       <span class="truncate">{{ step.label }}</span>
       <div v-if="!isGateStep" class="flex items-center gap-1 ml-2">
         <TooltipProvider :delay-duration="300">
