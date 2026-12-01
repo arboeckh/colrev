@@ -511,6 +511,8 @@ describe('github handlers', () => {
       expect(await call()).toEqual({ success: true, release });
 
       expect(createTag).toHaveBeenCalledTimes(2);
+      // The release is the approved version (main), not the checked-out branch.
+      expect(createTag).toHaveBeenCalledWith('/repo', 'v1.0', 'Release 1', 'main');
       expect(pushTag).toHaveBeenCalledTimes(2);
       // Only the release's own tag is pushed.
       expect(pushTag).toHaveBeenCalledWith('/repo', 'v1.0', 'tok');

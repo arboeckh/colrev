@@ -266,9 +266,9 @@ describe('mergeDevIntoMain', () => {
 
     await expect(git.mergeDevIntoMain()).resolves.toBe(true);
 
-    expect(success).not.toHaveBeenCalledWith('Version published', expect.anything());
+    expect(success).not.toHaveBeenCalledWith('Changes approved', expect.anything());
     expect(error).toHaveBeenCalledWith('Sign in again', expect.any(String), expect.anything());
-    expect(warning).toHaveBeenCalledWith('Published here, not yet shared', expect.any(String));
+    expect(warning).toHaveBeenCalledWith('Approved here, not yet shared', expect.any(String));
   });
 
   it('says "offline" once, plainly, when the network was the problem', async () => {
@@ -290,7 +290,7 @@ describe('mergeDevIntoMain', () => {
 
     await git.mergeDevIntoMain();
 
-    expect(success).toHaveBeenCalledWith('Version published', expect.any(String));
+    expect(success).toHaveBeenCalledWith('Changes approved', expect.any(String));
   });
 });
 

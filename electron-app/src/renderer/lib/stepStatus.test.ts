@@ -282,6 +282,43 @@ describe('computeStepStatus', () => {
     });
   });
 
+  describe('approve step', () => {
+    const dataDone = makeSteps({ data: { state: 'complete' } });
+    const dataOpen = makeSteps({ data: { state: 'in_progress' } });
+
+    it('is the step in progress once data is done and work waits for approval', () => {
+      const context = ctx({ steps: dataDone, totalRecords: 4, approval: { unapprovedCommits: 3 } });
+      expect(statusFor('approve', context)).toBe('active');
+    });
+
+    it('waits while earlier steps are still open', () => {
+      const context = ctx({ steps: dataOpen, totalRecords: 4, approval: { unapprovedCommits: 3 } });
+      expect(statusFor('approve', context)).toBe('pending');
+    });
+
+    it('is complete when nothing waits for approval', () => {
+      const context = ctx({ steps: dataOpen, totalRecords: 4, approval: { unapprovedCommits: 0 } });
+      expect(statusFor('approve', context)).toBe('complete');
+    });
+
+    it('is pending without git state, records, or on a reviewer branch', () => {
+      expect(statusFor('approve', ctx({ steps: dataDone, totalRecords: 4 }))).toBe('pending');
+      expect(
+        statusFor('approve', ctx({ steps: dataDone, totalRecords: 0, approval: { unapprovedCommits: 0 } })),
+      ).toBe('pending');
+      expect(
+        statusFor(
+          'approve',
+          ctx({ steps: dataDone, totalRecords: 4, approval: { unapprovedCommits: 0 }, suppressCounts: true }),
+        ),
+      ).toBe('pending');
+    });
+
+    it('hosts no engine operation', () => {
+      expect(stepForOperation('approve', WORKFLOW_STEPS)).toBeNull();
+    });
+  });
+
   describe('missing payload', () => {
     it('degrades to pending for pipeline steps and active for search', () => {
       const context = ctx({ steps: null, totalRecords: 0 });

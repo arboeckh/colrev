@@ -73,6 +73,25 @@ describe('release tags', () => {
     expect(git(project, 'rev-parse', 'v1.0')).toBe(before);
   });
 
+  it('tags the given branch, not the checked-out one', async () => {
+    const mainCommit = git(project, 'rev-parse', 'main');
+    git(project, 'checkout', '-b', 'dev');
+    fs.writeFileSync(path.join(project, 'a.txt'), 'not approved');
+    git(project, 'commit', '-am', 'work on dev');
+
+    expect(await gitCreateTag(project, 'v1.0', 'Release 1', 'main')).toEqual({ success: true });
+    expect(git(project, 'rev-parse', 'v1.0^{commit}')).toBe(mainCommit);
+
+    // A retry reuses it, though HEAD (dev) is elsewhere.
+    expect(await gitCreateTag(project, 'v1.0', 'Release 1', 'main')).toEqual({ success: true });
+  });
+
+  it('refuses to tag a branch that does not exist', async () => {
+    const result = await gitCreateTag(project, 'v1.0', 'Release 1', 'nope');
+    expect(result.success).toBe(false);
+    expect(() => git(project, 'rev-parse', '--verify', '--quiet', 'refs/tags/v1.0')).toThrow();
+  });
+
   it.each(['-d', '--force', 'has space', 'a..b', ''])('rejects the tag name %j', async (name) => {
     expect((await gitCreateTag(project, name, 'm')).success).toBe(false);
     expect((await gitPushTag(project, name, null)).success).toBe(false);

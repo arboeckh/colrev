@@ -138,6 +138,12 @@ describe('invalidation seam coverage', () => {
     'views/SettingsPage.vue':
       'App-level settings (base path, backend); reads the projects store only ' +
       'to name the current review, not to render working-tree data.',
+    'views/ApprovePage.vue':
+      'Renders store-derived state only (projects + git snapshot + branch delta); ' +
+      'the seam refreshes those stores itself.',
+    'views/ReleasePage.vue':
+      'Renders git and GitHub state only (branches, releases); nothing is read ' +
+      'from the working tree.',
     'views/ProjectOverview.vue':
       'Renders store-derived state only (projects + git snapshot); the seam ' +
       'refreshes those stores itself, so there is nothing page-local to reload.',

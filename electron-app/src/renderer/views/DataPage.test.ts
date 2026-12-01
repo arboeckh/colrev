@@ -5,7 +5,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
-import { setupRendererTest, type RendererTestContext } from '@/test/harness';
+import { setupRendererTest, TEST_PROJECT_ID, type RendererTestContext } from '@/test/harness';
+import { makeGitSnapshot } from '@/test/window-mock';
 import { useSyncStore } from '@/stores/sync';
 import { useNotificationsStore } from '@/stores/notifications';
 import DataPage from './DataPage.vue';
@@ -120,6 +121,71 @@ describe('DataPage', () => {
 
     await wrapper.find('[data-testid="data-finish-editing-btn"]').trigger('click');
     expect(wrapper.find('[data-testid="data-complete"]').exists()).toBe(true);
+  });
+
+  it('saves and shares the step once the last record is extracted', async () => {
+    ctx.mock.rpc.on('get_data_extraction_queue', () => queue({ R1: '10', R2: 'TODO' }));
+    ctx.mock.rpc.on('save_data_extraction', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      record_id: params.record_id as string,
+      remaining_count: 0,
+      message: 'ok',
+    }));
+    const commitMessages: string[] = [];
+    ctx.mock.rpc.on('commit_changes', (params) => {
+      commitMessages.push(params.message as string);
+      // The commit leaves the tree clean and dev one commit ahead.
+      ctx.mock.setGitSnapshot(
+        makeGitSnapshot({ projectId: TEST_PROJECT_ID, branch: 'dev', ahead: 1 }),
+      );
+      return { success: true, committed: true, message: 'ok' } as never;
+    });
+
+    const wrapper = await mountPage(ctx);
+    // Extracted values sit uncommitted until the step is done.
+    ctx.setGitState({ branch: 'dev', isClean: false, uncommittedChanges: 3 });
+
+    await wrapper.find('[data-testid="data-field-input-sample_size"]').setValue('12');
+    await wrapper.find('[data-testid="data-save-next-btn"]').trigger('click');
+    await flushPromises();
+    await vi.waitFor(() => expect(ctx.mock.git.push).toHaveBeenCalled());
+
+    expect(commitMessages).toEqual(['Data extraction: 2 records']);
+    expect(wrapper.find('[data-testid="data-complete"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="data-continue-approve"]').exists()).toBe(true);
+  });
+
+  it('does not save while records are still waiting', async () => {
+    ctx.mock.rpc.on('get_data_extraction_queue', () => queue({ R1: 'TODO', R2: 'TODO' }));
+    ctx.mock.rpc.on('save_data_extraction', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      record_id: params.record_id as string,
+      remaining_count: 1,
+      message: 'ok',
+    }));
+    const commit = vi.fn();
+    ctx.mock.rpc.on('commit_changes', commit as never);
+
+    const wrapper = await mountPage(ctx);
+    await wrapper.find('[data-testid="data-field-input-sample_size"]').setValue('12');
+    await wrapper.find('[data-testid="data-save-next-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(commit).not.toHaveBeenCalled();
+    expect(ctx.mock.git.push).not.toHaveBeenCalled();
+  });
+
+  it('offers to save from the completion screen when work is still unsaved', async () => {
+    ctx.mock.rpc.on('get_data_extraction_queue', () => queue({ R1: '10' }));
+    const wrapper = await mountPage(ctx);
+    ctx.setGitState({ branch: 'dev', ahead: 2 });
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="data-unsaved-hint"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="data-save-to-remote"]').trigger('click');
+    await vi.waitFor(() => expect(ctx.mock.git.push).toHaveBeenCalled());
   });
 
   it('holds auto-sync while mounted and releases it on unmount', async () => {

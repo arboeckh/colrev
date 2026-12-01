@@ -73,7 +73,7 @@ const banner = computed<BannerView | null>(() => {
         tone: 'destructive',
         icon: GitMerge,
         message:
-          'The published version (main) has diverged: you published, and so did a collaborator. ' +
+          'The approved version (main) has diverged: you approved changes, and so did a collaborator. ' +
           'The two need to be combined before either reaches the other.',
         actionLabel: 'Review & combine main',
         testId: 'resolve-main-divergence-button',

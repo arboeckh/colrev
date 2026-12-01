@@ -8,12 +8,12 @@ import {
   Loader2,
   HardDrive,
   Tag,
+  ShieldCheck,
   CheckCircle2,
   Info,
   HelpCircle,
   UserPlus,
   User,
-  ArrowRight,
   Search,
   FileText,
 } from 'lucide-vue-next';
@@ -22,7 +22,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { Textarea } from '@/components/ui/textarea';
 import {
   Tooltip,
   TooltipContent,
@@ -44,7 +43,6 @@ import OverviewPageHelp from './OverviewPageHelp.vue';
 import { useProjectsStore } from '@/stores/projects';
 import { useAuthStore } from '@/stores/auth';
 import { useGitStore } from '@/stores/git';
-import { ensureWorkingBranch } from '@/composables/useManagedTaskAccess';
 import { useNotificationsStore } from '@/stores/notifications';
 import { useConnectionStore } from '@/stores/connection';
 import { useReviewDefinitionStore } from '@/stores/reviewDefinition';
@@ -81,65 +79,23 @@ const firstRunCta = computed<{ route: string; label: string } | undefined>(() =>
   return { route: searchRoute.value, label: 'Start with Search' };
 });
 
+// The pipeline has nothing left to run, but work waits for approval: the
+// header points at the Approve step, the end of the pipeline.
+const approveCta = computed<{ route: string; label: string } | undefined>(() => {
+  if (nextStep.value || isEmptyReview.value || !unapprovedText.value) return undefined;
+  return { route: approveRoute.value, label: 'Continue to Approve' };
+});
+
 const nextStepRoute = computed(() => {
   if (!projects.currentProjectId) return undefined;
-  if (!nextStep.value) return firstRunCta.value?.route;
+  if (!nextStep.value) return firstRunCta.value?.route ?? approveCta.value?.route;
   return `/project/${projects.currentProjectId}/${nextStep.value.route}`;
 });
 
 const nextStepLabel = computed(() => {
-  if (!nextStep.value) return firstRunCta.value?.label;
+  if (!nextStep.value) return firstRunCta.value?.label ?? approveCta.value?.label;
   return `Continue to ${nextStep.value.label}`;
 });
-
-// Publish (merge dev into main)
-const isPublishing = ref(false);
-
-async function publishVersion() {
-  isPublishing.value = true;
-  try {
-    await git.mergeDevIntoMain();
-    // After merge, switch back to dev automatically
-    if (git.isOnMain) {
-      await ensureWorkingBranch();
-    }
-  } finally {
-    isPublishing.value = false;
-  }
-}
-
-// Release dialog
-const showReleaseDialog = ref(false);
-const releaseBump = ref<'minor' | 'major'>('minor');
-const releaseTitle = ref('');
-const releaseNotes = ref('');
-const isCreatingRelease = ref(false);
-
-const releaseTag = computed(() => git.nextReleaseVersion(releaseBump.value));
-
-function openReleaseDialog() {
-  releaseBump.value = 'minor';
-  releaseTitle.value = '';
-  releaseNotes.value = '';
-  showReleaseDialog.value = true;
-}
-
-async function submitRelease() {
-  isCreatingRelease.value = true;
-  try {
-    const tag = releaseTag.value;
-    const success = await git.createRelease({
-      tagName: tag,
-      name: releaseTitle.value || tag,
-      body: releaseNotes.value,
-    });
-    if (success) {
-      showReleaseDialog.value = false;
-    }
-  } finally {
-    isCreatingRelease.value = false;
-  }
-}
 
 // Push to GitHub dialog state
 const showPushDialog = ref(false);
@@ -258,41 +214,18 @@ async function inviteCollaborator() {
 // Load collaborators on mount (fire-and-forget)
 loadCollaborators();
 
-// Unpublished changes description
-const unpublishedChangesText = computed(() => {
-  if (!git.hasDevBranch) return null;
-  if (git.devAheadOfMain === 0) return null;
-  return `${git.devAheadOfMain} unpublished change${git.devAheadOfMain !== 1 ? 's' : ''}`;
+// What waits on the Approve step, for the summary that links there.
+const approveRoute = computed(() =>
+  projects.currentProjectId ? `/project/${projects.currentProjectId}/approve` : '/',
+);
+const releaseRoute = computed(() =>
+  projects.currentProjectId ? `/project/${projects.currentProjectId}/release` : '/',
+);
+const unapprovedText = computed(() => {
+  if (!git.hasDevBranch || git.devAheadOfMain === 0) return null;
+  return `${git.devAheadOfMain} change${git.devAheadOfMain !== 1 ? 's' : ''} not approved yet`;
 });
-
-function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
-// Existing records on main that reached data extraction
-const mainSynthesizedCount = computed(() => {
-  const currently = projects.currentStatus?.currently;
-  const deltaNew = git.branchDelta?.delta_by_state?.rev_synthesized ?? 0;
-  if (!currently) return 0;
-  return (currently.rev_synthesized ?? 0) - deltaNew;
-});
-
-// New record funnel: cumulative counts that passed each gate
-const PRESCREEN_PASSED = [
-  'rev_prescreen_included', 'pdf_needs_manual_retrieval', 'pdf_imported',
-  'pdf_not_available', 'pdf_needs_manual_preparation', 'pdf_prepared',
-  'rev_included', 'rev_synthesized',
-];
-const SCREEN_PASSED = ['rev_included', 'rev_synthesized'];
-const DATA_EXTRACTED = ['rev_synthesized'];
-
-function sumDeltaStates(deltaByState: globalThis.Record<string, number>, states: string[]): number {
-  return states.reduce((sum, s) => sum + (deltaByState[s] ?? 0), 0);
-}
+const latestRelease = computed(() => git.releases[0] ?? null);
 
 /**
  * A review with no records anywhere yet.
@@ -331,17 +264,6 @@ const definitionState = computed<'unknown' | 'empty' | 'defined'>(() => {
 // reads it.
 reviewDefinition.loadDefinition();
 
-const newRecordFunnel = computed(() => {
-  const delta = git.branchDelta;
-  if (!delta || delta.new_record_count === 0) return null;
-  const d = delta.delta_by_state;
-  return [
-    { label: 'Searched', count: delta.new_record_count },
-    { label: 'Prescreened', count: sumDeltaStates(d, PRESCREEN_PASSED) },
-    { label: 'Screened', count: sumDeltaStates(d, SCREEN_PASSED) },
-    { label: 'Synthesized', count: sumDeltaStates(d, DATA_EXTRACTED) },
-  ];
-});
 </script>
 
 <template>
@@ -426,88 +348,54 @@ const newRecordFunnel = computed(() => {
           </ol>
         </div>
 
-        <!-- Publishing section -->
-        <div v-if="!isEmptyReview">
-          <div class="flex items-center gap-2 mb-3">
-            <h3 class="text-sm font-medium text-muted-foreground">Publishing</h3>
+        <!-- Approval and releases: the actions live on their own pages (the
+             Approve step and Release); this only says where things stand. -->
+        <div v-if="!isEmptyReview" class="space-y-3" data-testid="overview-approval">
+          <h3 class="text-sm font-medium text-muted-foreground">Approval and releases</h3>
+
+          <div class="rounded-md border border-border/50 p-3 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2 text-sm">
+              <template v-if="unapprovedText">
+                <ShieldCheck class="h-4 w-4 text-amber-600 shrink-0" />
+                <span data-testid="overview-unapproved">{{ unapprovedText }}</span>
+              </template>
+              <template v-else>
+                <CheckCircle2 class="h-4 w-4 text-green-600 shrink-0" />
+                <span class="text-muted-foreground" data-testid="overview-all-approved">Everything is approved</span>
+              </template>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-7 text-xs shrink-0"
+              data-testid="overview-go-to-approve"
+              @click="router.push(approveRoute)"
+            >
+              Go to Approve
+            </Button>
           </div>
 
-          <!-- Unpublished changes -->
-          <div v-if="git.isLoadingDelta" class="p-3 rounded-md bg-muted/30 border border-border/50 flex items-center gap-2">
-            <Loader2 class="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-            <span class="text-xs text-muted-foreground">Checking for unpublished changes...</span>
-          </div>
-
-          <template v-else-if="git.branchDelta">
-            <!-- Has unpublished changes -->
-            <div v-if="git.branchDelta.new_record_count > 0 || git.branchDelta.removed_record_count > 0"
-              class="rounded-md border border-border/50 overflow-hidden p-3 space-y-3">
-
-              <!-- Records included in review (published) -->
-              <div v-if="mainSynthesizedCount > 0" class="flex items-baseline gap-1.5">
-                <span class="text-2xl font-semibold text-foreground">{{ mainSynthesizedCount }}</span>
-                <span class="text-sm text-muted-foreground">record{{ mainSynthesizedCount !== 1 ? 's' : '' }} included in review</span>
-              </div>
-              <div v-else class="text-sm text-muted-foreground">No records included in review yet</div>
-
-              <!-- New records breadcrumb funnel -->
-              <div v-if="newRecordFunnel">
-                <div class="text-[11px] text-muted-foreground mb-1.5">+{{ git.branchDelta.new_record_count }} new record{{ git.branchDelta.new_record_count !== 1 ? 's' : '' }} — funnel shows progress through each stage</div>
-                <div class="flex items-center gap-1">
-                  <template v-for="(stage, i) in newRecordFunnel" :key="stage.label">
-                    <ArrowRight v-if="i > 0" class="h-3 w-3 text-muted-foreground/40 shrink-0" />
-                    <div class="flex flex-col items-center gap-0.5">
-                      <div
-                        class="rounded-full px-2.5 pb-1 leading-none"
-                        :class="stage.count > 0 ? 'bg-muted/60 text-foreground' : 'bg-muted/30 text-muted-foreground/40'"
-                      >
-                        <span class="text-[10px] leading-none">{{ stage.label }}</span>
-                      </div>
-                      <span class="text-[10px] leading-none tabular-nums" :class="stage.count > 0 ? 'text-muted-foreground' : 'text-muted-foreground/40'">{{ stage.count }}</span>
-                    </div>
-                  </template>
-                </div>
-              </div>
-
-              <!-- Removed records note -->
-              <div v-if="git.branchDelta.removed_record_count > 0" class="text-xs text-red-500">
-                -{{ git.branchDelta.removed_record_count }} removed
-              </div>
-
-              <!-- Publish button -->
-              <div v-if="unpublishedChangesText" class="pt-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  class="w-fit gap-1.5"
-                  :disabled="isPublishing || !connection.isOnline"
-                  :title="connection.isOnline ? undefined : offlineTooltip"
-                  data-testid="publish-version"
-                  @click="publishVersion"
-                >
-                  <Tag class="h-3.5 w-3.5" />
-                  {{ isPublishing ? 'Publishing...' : `Publish (${unpublishedChangesText})` }}
-                </Button>
-                <p class="text-[11px] text-muted-foreground/50 mt-1.5">
-                  Marks the current state of your review as a stable version.
-                </p>
-              </div>
+          <div
+            v-if="hasRemote"
+            class="rounded-md border border-border/50 p-3 flex items-center justify-between gap-3"
+          >
+            <div class="flex items-center gap-2 text-sm">
+              <Tag class="h-4 w-4 text-muted-foreground shrink-0" />
+              <span v-if="latestRelease" data-testid="overview-latest-release">
+                Latest release
+                <span class="font-mono font-medium">{{ latestRelease.tagName }}</span>
+              </span>
+              <span v-else class="text-muted-foreground">No releases yet</span>
             </div>
-
-            <!-- All published / in sync -->
-            <div v-else class="p-3 rounded-md bg-muted/30 border border-border/50 flex items-center gap-2">
-              <CheckCircle2 class="h-3.5 w-3.5 text-green-500" />
-              <span class="text-xs text-muted-foreground">All changes published — your review is up to date.</span>
-            </div>
-          </template>
-
-          <!-- No delta data yet. Reads as a placeholder rather than as a
-               finished statement — the old copy was indistinguishable from
-               real content, so a slow-loading panel looked like the answer. -->
-          <div v-else class="p-3 rounded-md bg-muted/30 border border-border/50">
-            <p class="text-xs text-muted-foreground">
-              Publishing status isn't available yet.
-            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-7 text-xs shrink-0"
+              data-testid="overview-go-to-release"
+              @click="router.push(releaseRoute)"
+            >
+              Go to Release
+            </Button>
           </div>
         </div>
 
@@ -659,156 +547,6 @@ const newRecordFunnel = computed(() => {
             Connect to GitHub to collaborate with others and create citable releases.
           </div>
         </div>
-
-        <!-- Releases section (GitHub only) -->
-        <div v-if="hasRemote" class="space-y-3">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <h3 class="text-sm font-medium text-muted-foreground">Releases</h3>
-              <Tooltip>
-                <TooltipTrigger as-child>
-                  <HelpCircle class="h-3 w-3 text-muted-foreground/40 cursor-help" />
-                </TooltipTrigger>
-                <TooltipContent side="top" class="max-w-[220px]">
-                  <p class="text-xs">Published versions of your review (e.g. v1.0). Each release is a permanent, citable record on GitHub.</p>
-                </TooltipContent>
-              </Tooltip>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              class="h-7 text-xs gap-1"
-              data-testid="new-release-button"
-              :disabled="!connection.isOnline || !git.isGitHubRemote"
-              :title="connection.isOnline ? undefined : offlineTooltip"
-              @click="openReleaseDialog"
-            >
-              <Tag class="h-3.5 w-3.5" />
-              New Release
-            </Button>
-          </div>
-
-          <!-- Releases list -->
-          <div v-if="git.isLoadingReleases || !git.releasesLoaded" class="flex items-center justify-center py-4">
-            <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" />
-          </div>
-
-          <!-- Releases are a GitHub feature. Saying "no releases yet" for a
-               remote that can't have them invites the user to click a button
-               that cannot work. -->
-          <div v-else-if="!git.isGitHubRemote" class="flex flex-col items-center justify-center py-6 text-center">
-            <Tag class="h-7 w-7 text-muted-foreground/30 mb-2" />
-            <p class="text-sm text-muted-foreground">Releases need a GitHub remote</p>
-            <p class="text-xs text-muted-foreground/60 mt-0.5">This review is hosted somewhere else, so citable releases aren't available</p>
-          </div>
-
-          <div v-else-if="git.releases.length === 0" class="flex flex-col items-center justify-center py-6 text-center">
-            <Tag class="h-7 w-7 text-muted-foreground/30 mb-2" />
-            <p class="text-sm text-muted-foreground">No releases yet</p>
-            <p class="text-xs text-muted-foreground/60 mt-0.5">Publish a version and create a release to get a citable record</p>
-          </div>
-
-          <div v-else class="border border-border rounded-md overflow-hidden">
-            <a
-              v-for="(release, index) in git.releases"
-              :key="release.id"
-              :href="release.htmlUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="flex items-center justify-between py-2 px-3 hover:bg-muted/40 transition-colors cursor-pointer no-underline text-inherit"
-              :class="index > 0 ? 'border-t border-border' : ''"
-              :data-testid="`release-${release.tagName}`"
-            >
-              <div class="flex items-center gap-2 min-w-0">
-                <Tag class="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                <span class="font-mono text-sm font-medium">{{ release.tagName }}</span>
-                <span v-if="release.name !== release.tagName" class="text-xs text-muted-foreground truncate">
-                  {{ release.name }}
-                </span>
-              </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <span class="text-xs text-muted-foreground">{{ formatDate(release.createdAt) }}</span>
-                <ExternalLink class="h-3 w-3 text-muted-foreground" />
-              </div>
-            </a>
-          </div>
-        </div>
-
-        <!-- New Release Dialog -->
-        <Dialog v-model:open="showReleaseDialog">
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Create Release</DialogTitle>
-              <DialogDescription>
-                Publish a new version of your review. This creates a permanent, citable record on GitHub.
-              </DialogDescription>
-            </DialogHeader>
-            <div class="space-y-4 py-4">
-              <!-- Version bump toggle -->
-              <div class="space-y-2">
-                <label class="text-sm font-medium">Version</label>
-                <div class="flex items-center gap-2">
-                  <Button
-                    :variant="releaseBump === 'minor' ? 'default' : 'outline'"
-                    size="sm"
-                    class="text-xs h-7"
-                    @click="releaseBump = 'minor'"
-                  >
-                    Minor ({{ git.nextReleaseVersion('minor') }})
-                  </Button>
-                  <Button
-                    :variant="releaseBump === 'major' ? 'default' : 'outline'"
-                    size="sm"
-                    class="text-xs h-7"
-                    @click="releaseBump = 'major'"
-                  >
-                    Major ({{ git.nextReleaseVersion('major') }})
-                  </Button>
-                </div>
-                <p class="text-xs text-muted-foreground">
-                  <span class="font-mono">{{ releaseTag }}</span>
-                  — use minor for updates (e.g. added sources), major for significant new versions.
-                </p>
-              </div>
-
-              <!-- Title -->
-              <div class="space-y-2">
-                <label class="text-sm font-medium">Title</label>
-                <Input
-                  v-model="releaseTitle"
-                  :placeholder="releaseTag"
-                  :disabled="isCreatingRelease"
-                  data-testid="release-title-input"
-                />
-              </div>
-
-              <!-- Notes -->
-              <div class="space-y-2">
-                <label class="text-sm font-medium">Release Notes <span class="text-muted-foreground font-normal">(optional)</span></label>
-                <Textarea
-                  v-model="releaseNotes"
-                  placeholder="Describe what's changed..."
-                  :disabled="isCreatingRelease"
-                  rows="4"
-                  data-testid="release-notes-input"
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" :disabled="isCreatingRelease" @click="showReleaseDialog = false">
-                Cancel
-              </Button>
-              <Button
-                :disabled="isCreatingRelease"
-                data-testid="submit-create-release"
-                @click="submitRelease"
-              >
-                <Loader2 v-if="isCreatingRelease" class="h-4 w-4 mr-2 animate-spin" />
-                {{ isCreatingRelease ? 'Creating...' : `Create ${releaseTag}` }}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
 
         <!-- Push to GitHub Dialog -->
         <Dialog v-model:open="showPushDialog">

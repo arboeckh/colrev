@@ -12,7 +12,7 @@ export interface GitHubHandlerDeps {
   projectsRootForAccount(login: string): string;
   git: {
     clone(cloneUrl: string, targetPath: string, token: string | null): Promise<GitResult>;
-    createTag(projectPath: string, tagName: string, message: string): Promise<GitResult>;
+    createTag(projectPath: string, tagName: string, message: string, target?: string): Promise<GitResult>;
     pushTag(projectPath: string, tagName: string, token: string | null): Promise<GitResult>;
   };
   fs: {
@@ -26,6 +26,9 @@ export const realGitHubGitOps: GitHubHandlerDeps['git'] = {
   createTag: gitCreateTag,
   pushTag: gitPushTag,
 };
+
+/** The approved version of a review: the branch releases are tagged on. */
+export const RELEASE_BRANCH = 'main';
 
 type Failure<E> = { success: false; error: string } & E;
 
@@ -157,7 +160,14 @@ export function createGitHubHandlers(deps: GitHubHandlerDeps): IpcHandlerSpec[] 
           deps,
           { remoteUrl: params.remoteUrl, empty: {}, failureMessage: 'Failed to create release' },
           async ({ token, owner, repo }) => {
-            const tagResult = await git.createTag(params.projectPath, params.tagName, params.name);
+            // A release is cut from the approved version (main), never from
+            // whatever is checked out: work not approved yet stays out of it.
+            const tagResult = await git.createTag(
+              params.projectPath,
+              params.tagName,
+              params.name,
+              RELEASE_BRANCH,
+            );
             if (!tagResult.success) return tagResult;
 
             const pushResult = await git.pushTag(params.projectPath, params.tagName, token);

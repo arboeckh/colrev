@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, toRaw } from 'vue';
+import { useRouter } from 'vue-router';
 import { Database } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { EmptyState, LoadErrorState } from '@/components/common';
@@ -21,6 +22,9 @@ import { useReadOnly } from '@/composables/useReadOnly';
 import { useProjectDataChanged } from '@/composables/useProjectDataChanged';
 import { useSyncSuspense } from '@/composables/useSyncSuspense';
 import { useNotificationsStore } from '@/stores/notifications';
+import { useGitStore } from '@/stores/git';
+import { useSyncStore } from '@/stores/sync';
+import { usePendingChangesStore } from '@/stores/pendingChanges';
 import type {
   FieldDefinition,
   ExtractionRecord,
@@ -32,10 +36,14 @@ interface EnrichedRecord extends ExtractionRecord {
 }
 
 // --- Stores ---
+const router = useRouter();
 const projects = useProjectsStore();
 const backend = useBackendStore();
 const { isReadOnly } = useReadOnly();
 const notifications = useNotificationsStore();
+const git = useGitStore();
+const sync = useSyncStore();
+const pending = usePendingChangesStore();
 
 // A clean-tree auto-pull would reset an unsaved extraction form underneath the
 // user, so hold automatic pulls while the page is open.
@@ -45,8 +53,8 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Unknown error';
 }
 
-const overviewRoute = computed(() =>
-  projects.currentProjectId ? `/project/${projects.currentProjectId}` : undefined,
+const approveRoute = computed(() =>
+  projects.currentProjectId ? `/project/${projects.currentProjectId}/approve` : undefined,
 );
 
 // --- State ---
@@ -62,6 +70,7 @@ const loadError = ref<string | null>(null);
 const isSaving = ref(false);
 const isSavingFields = ref(false);
 const isExporting = ref(false);
+const isSavingToRemote = ref(false);
 const isEditing = ref(false);
 const showFieldsDialog = ref(false);
 const showDataTable = ref(false);
@@ -164,6 +173,13 @@ async function saveExtraction() {
       currentRecord.value.extraction_values = { ...localValues.value };
       completedCount.value = totalCount.value - response.remaining_count;
 
+      // The last record is done: save the step and share it. Nothing else
+      // would — extractions are written uncommitted, and this page holds
+      // automatic sync off while it is open.
+      if (response.remaining_count === 0) {
+        void saveCompletedExtraction();
+      }
+
       // All complete: the completion screen takes over, unless the user is
       // editing, in which case they carry on with the next record.
       if (
@@ -183,6 +199,31 @@ async function saveExtraction() {
     isSaving.value = false;
   }
 }
+
+/**
+ * Commit the extractions and push them, once every record is extracted (and
+ * after each edit made afterwards). A step boundary, not background work: the
+ * commit holds a finished data step, which is why it is safe to make without
+ * asking (unlike auto-committing half-done work, see ADR 0004).
+ */
+async function saveCompletedExtraction(): Promise<boolean> {
+  if (isSavingToRemote.value || isReadOnly.value) return false;
+  isSavingToRemote.value = true;
+  try {
+    const saved = await pending.saveIfPending(
+      `Data extraction: ${completedCount.value} record${completedCount.value !== 1 ? 's' : ''}`,
+    );
+    if (!saved) return false;
+    if (git.hasRemote && git.ahead > 0) {
+      return await sync.pushNow();
+    }
+    return true;
+  } finally {
+    isSavingToRemote.value = false;
+  }
+}
+
+const hasUnsavedWork = computed(() => git.ahead > 0 || pending.hasPending);
 
 // --- Navigation ---
 function goToRecord(index: number) {
@@ -295,8 +336,8 @@ onMounted(async () => {
     step="data"
     subtitle="Extract structured data from included full-text records"
     :page-help="DataPageHelp"
-    :next-override="overviewRoute"
-    next-label="Back to Overview"
+    :next-override="approveRoute"
+    next-label="Continue to Approve"
   >
   <div class="h-full flex flex-col" data-testid="data-page">
     <!-- Load failure: retry UI, distinguishable from "not configured" -->
@@ -350,7 +391,12 @@ onMounted(async () => {
       :completed-count="completedCount"
       :total-count="totalCount"
       :is-exporting="isExporting"
+      :has-remote="git.hasRemote"
+      :has-unsaved-work="hasUnsavedWork"
+      :is-saving-to-remote="isSavingToRemote"
       @view-data="showDataTable = true"
+      @save-to-remote="saveCompletedExtraction"
+      @continue-to-approve="approveRoute && router.push(approveRoute)"
       @export-csv="exportCsv"
       @edit-extractions="isEditing = true"
     />

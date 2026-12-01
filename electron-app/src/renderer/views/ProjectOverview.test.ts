@@ -105,7 +105,7 @@ describe('ProjectOverview — get started', () => {
   });
 });
 
-describe('ProjectOverview — Publish', () => {
+describe('ProjectOverview — approval', () => {
   let ctx: RendererTestContext;
 
   beforeEach(() => {
@@ -116,17 +116,11 @@ describe('ProjectOverview — Publish', () => {
     useGitStore().branches = [{ name: 'main' }, { name: 'dev' }] as never;
     ctx.mock.rpc.on('get_review_definition', reviewDefinitionResponse());
     useProjectsStore().currentProject!.status = makeProjectStatus({ total_records: 12 });
-    useGitStore().branchDelta = {
-      new_record_count: 3,
-      removed_record_count: 0,
-      changed_record_count: 0,
-      delta_by_state: {},
-    } as never;
   });
 
-  it('offers Publish once a commit lands in the session, without reopening the review', async () => {
+  it('says what waits for approval once a commit lands, and links to Approve', async () => {
     const wrapper = await mountPage();
-    expect(wrapper.find('[data-testid="publish-version"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="overview-all-approved"]').exists()).toBe(true);
 
     // Save: dev moves one commit ahead of main, and main pushes the new snapshot.
     ctx.mock.git.revListCount.mockImplementation(async (_path, from) => ({
@@ -148,8 +142,20 @@ describe('ProjectOverview — Publish', () => {
     await vi.waitFor(() => expect(useGitStore().devAheadOfMain).toBe(1));
     await flushPromises();
 
-    expect(wrapper.get('[data-testid="publish-version"]').text()).toContain(
-      '1 unpublished change',
+    expect(wrapper.get('[data-testid="overview-unapproved"]').text()).toBe(
+      '1 change not approved yet',
     );
+    // Nothing left to run in the pipeline: the header leads to Approve.
+    expect(wrapper.get('[data-testid="cta"]').text()).toBe('Continue to Approve');
+
+    await wrapper.get('[data-testid="overview-go-to-approve"]').trigger('click');
+    expect(push).toHaveBeenCalledWith(`/project/${TEST_PROJECT_ID}/approve`);
+  });
+
+  it('has no approve or release action of its own', async () => {
+    useGitStore().devAheadOfMain = 2;
+    const wrapper = await mountPage();
+    expect(wrapper.find('[data-testid="publish-version"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="new-release-button"]').exists()).toBe(false);
   });
 });
