@@ -306,6 +306,11 @@ function findLoadedRecord(recordId: string): EnrichedRecord | undefined {
   );
 }
 
+function decisionStateOf(record: PrescreenQueueRecord): DecisionState {
+  if (!record.decision) return 'undecided';
+  return record.decision === 'include' ? 'included' : 'excluded';
+}
+
 async function loadQueue() {
   if (!projects.currentProjectId || !backend.isRunning) return;
 
@@ -313,26 +318,43 @@ async function loadQueue() {
   loadError.value = null;
   const guard = projectData.snapshot();
   try {
+    // Let queued writes land: a revision still on its way to the backend would
+    // come back as the decision it replaces.
+    await decisionChain;
+    if (!guard.isCurrent()) return;
     const response = await backend.call('get_prescreen_queue', {
       project_id: projects.currentProjectId,
       limit: QUEUE_LIMIT,
       task_id: managedTask.value?.id,
+      // A managed task is the round: decisions from an earlier visit belong on
+      // the map too. Without one, decided records are every past round's.
+      include_decided: managedTask.value != null,
     });
     // Project/branch switch mid-flight: this response belongs to the old
     // context — never paint it into the new view.
     if (!guard.isCurrent()) return;
     if (response.success) {
-      const newRecords: EnrichedRecord[] = response.records.map((record) => ({
-        ...record,
-        _enrichmentStatus: initialEnrichmentStatus(record),
-        _decision: 'undecided' as DecisionState,
-      }));
-
-      // Prepend history from previous loads so user can navigate back
+      // This visit's decisions win over the response, which a decision made
+      // while it was loading can predate.
       const history = decisionHistory.value;
-      queue.value = [...history, ...newRecords];
-      totalCount.value = response.total_count;
-      currentIndex.value = history.length; // Jump to first new record
+      const decidedHere = new Map(history.map((r) => [r.id, r]));
+      const loaded: EnrichedRecord[] = response.records.map(
+        (record) =>
+          decidedHere.get(record.id) ?? {
+            ...record,
+            _enrichmentStatus: initialEnrichmentStatus(record),
+            _decision: decisionStateOf(record),
+          },
+      );
+      // Without a task the response holds no decided records: prepend this
+      // visit's so the user can navigate back.
+      const loadedIds = new Set(loaded.map((r) => r.id));
+      const records = [...history.filter((r) => !loadedIds.has(r.id)), ...loaded];
+      const firstUndecided = records.findIndex((r) => r._decision === 'undecided');
+      // Nothing left to decide: an empty queue shows the completion screen.
+      queue.value = firstUndecided === -1 ? [] : records;
+      totalCount.value = records.filter((r) => r._decision === 'undecided').length;
+      currentIndex.value = Math.max(0, firstUndecided);
 
       // Start background enrichment for first batch
       startBackgroundEnrichment();
@@ -642,7 +664,7 @@ async function loadEditQueue() {
     editQueue.value = response.records.map((record) => ({
       ...record,
       _enrichmentStatus: initialEnrichmentStatus(record),
-      _decision: record.decision === 'include' ? 'included' : 'excluded',
+      _decision: decisionStateOf(record),
     }));
     currentIndex.value = 0;
     startBackgroundEnrichment();
@@ -677,7 +699,7 @@ function reviseDecision(decision: 'include' | 'exclude') {
 }
 
 /** Set a decided record's decision, and keep the review walkthrough's history
- * copy of it in step: a later queue load prepends that history. */
+ * copy of it in step: a later queue load merges that history in. */
 function setRecordDecision(record: EnrichedRecord, decision: DecisionState) {
   record._decision = decision;
   const historic = decisionHistory.value.find((r) => r.id === record.id);

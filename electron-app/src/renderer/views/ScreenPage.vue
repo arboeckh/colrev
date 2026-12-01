@@ -185,6 +185,11 @@ function criteriaDecisionsOf(record: ScreenQueueRecord): Record<string, Criterio
   return decisions;
 }
 
+function decisionStateOf(record: ScreenQueueRecord): DecisionState {
+  if (!record.decision) return 'undecided';
+  return record.decision === 'include' ? 'included' : 'excluded';
+}
+
 async function loadQueue() {
   if (!projects.currentProjectId || !backend.isRunning) return;
   isLoading.value = true;
@@ -192,28 +197,48 @@ async function loadQueue() {
   allDecisionsMade.value = false;
   const guard = projectData.snapshot();
   try {
+    // Let queued writes land: a revision still on its way to the backend would
+    // come back as the decision it replaces.
+    await decisionChain;
+    if (!guard.isCurrent()) return;
     const response = await backend.call('get_screen_queue', {
       project_id: projects.currentProjectId,
       limit: QUEUE_LIMIT,
       task_id: managedTask.value?.id,
+      // A managed task is the round: decisions from an earlier visit belong on
+      // the map too. Without one, decided records are every past round's.
+      include_decided: managedTask.value != null,
     });
     // Project/branch switch mid-flight: discard the stale response.
     if (!guard.isCurrent()) return;
     if (response.success) {
       criteria.value = response.criteria || {};
-      const newRecords: ScreenEnrichedRecord[] = response.records.map((record) => ({
-        ...record,
-        _decision: 'undecided' as DecisionState,
-        _criteriaDecisions: criteriaDecisionsOf(record),
-      }));
+      // This visit's decisions win over the response, which a decision made
+      // while it was loading can predate. The rest of the record is the
+      // response's: an import may just have given it a PDF.
       const history = decisionHistory.value;
-      queue.value = [...history, ...newRecords];
-      totalCount.value = response.total_count;
-      currentIndex.value = history.length;
+      const decidedHere = new Map(history.map((r) => [r.id, r]));
+      const loaded: ScreenEnrichedRecord[] = response.records.map((record) => {
+        const here = decidedHere.get(record.id);
+        return {
+          ...record,
+          _decision: here?._decision ?? decisionStateOf(record),
+          _criteriaDecisions: here?._criteriaDecisions ?? criteriaDecisionsOf(record),
+        };
+      });
+      // Without a task the response holds no decided records: prepend this
+      // visit's so the user can navigate back.
+      const loadedIds = new Set(loaded.map((r) => r.id));
+      const records = [...history.filter((r) => !loadedIds.has(r.id)), ...loaded];
+      const firstUndecided = records.findIndex((r) => r._decision === 'undecided');
+      // Nothing left to decide: an empty queue shows the completion screen.
+      queue.value = firstUndecided === -1 ? [] : records;
+      totalCount.value = records.filter((r) => r._decision === 'undecided').length;
+      currentIndex.value = Math.max(0, firstUndecided);
       // A reload that brings records means the screen is not finished (a pull
       // or PDF import after Edit → Done on a finished screen): leave the
       // completion mode, which would otherwise hide them.
-      if (mode.value === 'complete' && newRecords.length > 0) mode.value = 'screening';
+      if (mode.value === 'complete' && firstUndecided !== -1) mode.value = 'screening';
     }
   } catch (err) {
     if (guard.isCurrent()) {
@@ -379,7 +404,7 @@ async function loadEditQueue() {
     criteria.value = response.criteria || {};
     savedEdits.clear();
     editQueue.value = response.records.map((record) => {
-      const decision: DecisionState = record.decision === 'include' ? 'included' : 'excluded';
+      const decision = decisionStateOf(record);
       const criteriaDecisions = criteriaDecisionsOf(record);
       savedEdits.set(record.id, { decision, criteria: { ...criteriaDecisions } });
       return { ...record, _decision: decision, _criteriaDecisions: criteriaDecisions };
@@ -408,7 +433,7 @@ function savedStateOf(record: ScreenEnrichedRecord) {
 }
 
 /** Set a decided record's decision, and keep the review walkthrough's history
- * copy of it in step: a later queue load prepends that history. */
+ * copy of it in step: a later queue load merges that history in. */
 function setRecordDecision(record: ScreenEnrichedRecord, decision: DecisionState) {
   record._decision = decision;
   const historic = decisionHistory.value.find((r) => r.id === record.id);

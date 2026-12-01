@@ -188,6 +188,35 @@ class TestDecidedQueues:
         assert records["C1"]["current_criteria"] == {"focus": "out", "method": "in"}
         assert records["C1"]["pdf_path"] == "data/pdfs/C1.pdf"
 
+    @pytest.mark.parametrize(
+        "method, expected",
+        [
+            (
+                "get_prescreen_queue",
+                {"P1": "include", "P2": "exclude", "Q1": "include", "Q2": None},
+            ),
+            (
+                "get_screen_queue",
+                {
+                    "S1": "include",
+                    "S2": "exclude",
+                    "C1": "exclude",
+                    "A1": None,
+                    "A2": None,
+                },
+            ),
+        ],
+    )
+    def test_include_decided_returns_decided_and_undecided_records(
+        self, handler, params, method, expected
+    ) -> None:
+        response = _request(handler, method, {**params, "include_decided": True})
+        assert "error" not in response, response.get("error")
+        result = response["result"]
+
+        assert {r["id"]: r.get("decision") for r in result["records"]} == expected
+        assert result["total_count"] == len(expected)
+
 
 class TestUpdatePrescreenDecisions:
     def test_flips_both_directions_and_persists_to_records_bib(

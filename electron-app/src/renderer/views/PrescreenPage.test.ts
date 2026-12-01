@@ -19,7 +19,7 @@ import {
   type RendererTestContext,
 } from '@/test/harness';
 import { useProjectDataStore } from '@/stores/projectData';
-import type { PrescreenQueueRecord } from '@/types/generated/rpc';
+import type { ManagedReviewTask, PrescreenQueueRecord } from '@/types/generated/rpc';
 import PrescreenPage from './PrescreenPage.vue';
 
 vi.mock('@/components/layout/StepPageShell.vue', () => ({
@@ -579,5 +579,92 @@ describe('PrescreenPage whole queue', () => {
 
     expect(currentRecordId(wrapper)).toBe('r2');
     expect(enrichedIds()).toEqual(ids.slice(0, 51));
+  });
+});
+
+/**
+ * Decisions made on an earlier visit (or before a restart) are on disk, not in
+ * the page: they stay on the map, rather than the round shrinking to what is
+ * left of it.
+ */
+describe('PrescreenPage coming back to a round', () => {
+  let ctx: RendererTestContext;
+  const ids = Array.from({ length: 129 }, (_, i) => `r${i + 1}`);
+  /** Decisions on disk. */
+  let onDisk: Map<string, 'include' | 'exclude'>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    ctx = setupRendererTest();
+    onDisk = new Map(ids.slice(0, 50).map((id, i) => [id, i < 4 ? 'include' : 'exclude']));
+    ctx.mock.rpc.on('get_current_managed_review_task', () => ({
+      success: true,
+      project_id: 'lit-review',
+      kind: 'prescreen' as const,
+      current_branch: 'review/prescreen/t1/me',
+      task: { id: 't1', kind: 'prescreen', state: 'active', reviewers: [], record_ids: ids } as
+        unknown as ManagedReviewTask,
+    }));
+    ctx.mock.rpc.on('get_prescreen_queue', (params) => {
+      const records = ids
+        .filter((id) => params.include_decided || !onDisk.has(id))
+        .map((id) => ({ ...queueRecord(id), decision: onDisk.get(id) ?? null }));
+      return { success: true, project_id: 'lit-review', total_count: records.length, records };
+    });
+    ctx.mock.rpc.on('prescreen_record', (params) => {
+      onDisk.set(params.record_id, params.decision);
+      return {
+        success: true,
+        project_id: 'lit-review',
+        record: { id: params.record_id, decision: params.decision, new_status: 'x' },
+        remaining_count: ids.length - onDisk.size,
+        already_decided: false,
+      };
+    });
+  });
+
+  const text = (wrapper: VueWrapper, id: string) =>
+    wrapper.find(`[data-testid="prescreen-${id}"]`).text();
+
+  it('shows the whole round and opens on the first undecided record', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+
+    expect(text(wrapper, 'record-counter')).toBe('Record 51 of 129');
+    expect(text(wrapper, 'progress-text')).toBe('50 decided / 129 total');
+    expect(text(wrapper, 'included-count')).toBe('4');
+    expect(text(wrapper, 'excluded-count')).toBe('46');
+    expect(text(wrapper, 'remaining-count')).toBe('79 remaining');
+  });
+
+  it('counts on from there', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    await wrapper.find('[data-testid="prescreen-btn-include"]').trigger('click');
+    await flushPromises();
+
+    expect(text(wrapper, 'record-counter')).toBe('Record 52 of 129');
+    expect(text(wrapper, 'progress-text')).toBe('51 decided / 129 total');
+  });
+
+  it('returns to a skipped record, with no record listed twice', async () => {
+    onDisk = new Map(ids.filter((id) => id !== 'r3' && id !== 'r129').map((id) => [id, 'exclude']));
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    expect(text(wrapper, 'record-counter')).toBe('Record 3 of 129');
+
+    // Skip r3, decide the last record: the queue reloads and goes back to r3.
+    for (let i = 0; i < 126; i++) press('ArrowDown');
+    await flushPromises();
+    expect(currentRecordId(wrapper)).toBe('r129');
+    await wrapper.find('[data-testid="prescreen-btn-include"]').trigger('click');
+    await flushPromises();
+
+    expect(text(wrapper, 'record-counter')).toBe('Record 3 of 129');
+    expect(text(wrapper, 'progress-text')).toBe('128 decided / 129 total');
+  });
+
+  it('shows no queue when every record is decided', async () => {
+    onDisk = new Map(ids.map((id) => [id, 'exclude']));
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+
+    expect(wrapper.find('[data-testid="prescreen-record-id"]').exists()).toBe(false);
   });
 });

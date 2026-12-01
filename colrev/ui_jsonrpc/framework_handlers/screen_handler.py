@@ -61,6 +61,8 @@ class GetScreenQueueRequest(ProjectScopedRequest):
     # True returns the records that already carry a screen decision (for
     # editing them) instead of the ones still awaiting one.
     decided: bool = False
+    # True returns both, in dataset order: the whole round, for the queue map.
+    include_decided: bool = False
 
 
 class ScreenCriterionInfo(BaseModel):
@@ -84,7 +86,8 @@ class ScreenQueueRecord(BaseModel):
     booktitle: Optional[str] = None
     pdf_path: Optional[str] = None
     current_criteria: Optional[Dict[str, str]] = None
-    # Set only for records returned with ``decided=True``.
+    # Set only for records that carry a decision (``decided`` or
+    # ``include_decided``).
     decision: Optional[Decision] = None
 
 
@@ -215,11 +218,16 @@ class ScreenHandler(BaseHandler):
         self.op(OperationsType.screen, notify=False)
         records_dict = self.review_manager.dataset.load_records_dict() or {}
 
-        wanted_states = (
-            {RecordState.rev_included, RecordState.rev_excluded}
-            if req.decided
-            else {RecordState.pdf_prepared}
-        )
+        decided_states = {
+            RecordState.rev_included,
+            RecordState.rev_excluded,
+        }
+        if req.decided:
+            wanted_states = decided_states
+        else:
+            wanted_states = {RecordState.pdf_prepared}
+            if req.include_decided:
+                wanted_states |= decided_states
         screen_records = [
             r
             for r in records_dict.values()
@@ -245,7 +253,7 @@ class ScreenHandler(BaseHandler):
                 payload["current_criteria"] = _parse_criteria_string(
                     r[Fields.SCREENING_CRITERIA]
                 )
-            if req.decided:
+            if r.get(Fields.STATUS) in decided_states:
                 payload["decision"] = (
                     "include"
                     if r.get(Fields.STATUS) == RecordState.rev_included
