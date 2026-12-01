@@ -15,6 +15,7 @@ repository on disk. Three properties matter and were untested:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -185,6 +186,25 @@ class TestListProjects:
         projects = response["result"]["projects"]
         assert [p["id"] for p in projects] == ["review_one"]
         assert projects[0]["title"] == "Review One"
+
+    def test_reports_when_git_last_moved_the_project(
+        self, handler, projects_root, initialized_project
+    ) -> None:
+        reflog = projects_root / "review_one" / ".git" / "logs" / "HEAD"
+        os.utime(reflog, (1_700_000_000, 1_700_000_000))
+
+        response = _request(handler, "list_projects", {"base_path": str(projects_root)})
+        assert response["result"]["projects"][0]["updated_at"] == "2023-11-14T22:13:20+00:00"
+
+    def test_a_project_without_git_history_has_no_updated_time(
+        self, handler, projects_root
+    ) -> None:
+        bare = projects_root / "bare"
+        bare.mkdir()
+        (bare / "settings.json").write_text("{}")
+
+        response = _request(handler, "list_projects", {"base_path": str(projects_root)})
+        assert response["result"]["projects"][0]["updated_at"] is None
 
     def test_ignores_directories_that_are_not_colrev_projects(
         self, handler, projects_root, initialized_project

@@ -52,26 +52,12 @@ watch(
   () => backend.isRunning,
   (running) => {
     if (!running) return;
-    void discoverProjects();
+    void projects.discoverProjects();
     if (auth.isAuthenticated) {
       githubRepos.fetchRepos();
     }
   },
 );
-
-// Discover existing projects from disk
-async function discoverProjects() {
-  try {
-    const response = await backend.call('list_projects', {});
-    if (response.success && response.projects) {
-      for (const proj of response.projects) {
-        projects.addProject(proj.id, proj.path, proj.title);
-      }
-    }
-  } catch (err) {
-    console.error('Failed to discover projects:', err);
-  }
-}
 
 // Fetch GitHub repos when user logs in mid-session
 watch(

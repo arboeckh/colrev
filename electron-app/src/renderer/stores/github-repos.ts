@@ -63,7 +63,9 @@ export const useGithubReposStore = defineStore('github-repos', () => {
       if (result.success) {
         // Add to local projects store
         projects.addProject(repo.name, result.path, repo.name);
-        notifications.success('Project cloned', `${repo.name} is now available locally`);
+        // Its own title and date, in place of the repository's name.
+        void projects.discoverProjects();
+        notifications.success('Review added', `${repo.name} is now on this computer`);
       } else {
         notifications.error('Clone failed', result.error || 'Unknown error');
       }

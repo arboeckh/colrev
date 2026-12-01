@@ -75,7 +75,7 @@ describe('sync ownership', () => {
    * not the current project, before any project — and therefore any
    * coordinator — exists.
    */
-  const DIRECT_IPC_EXEMPT = ['views/LandingPage.vue'];
+  const DIRECT_IPC_EXEMPT = ['components/project/NewReviewDialog.vue'];
 
   it('only the git store talks to the git IPC bridge directly', () => {
     const offenders = FILES.filter(

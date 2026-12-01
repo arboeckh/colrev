@@ -20,6 +20,8 @@ import stat
 import subprocess
 import sys
 import uuid
+from datetime import datetime
+from datetime import timezone
 from pathlib import Path
 from typing import List
 from typing import Optional
@@ -132,6 +134,19 @@ def remove_tree(path: Path) -> None:
         )
 
 
+def _last_git_activity(project_path: Path) -> Optional[str]:
+    """When HEAD's reflog was last written: one ``stat``, no git process.
+
+    The home page lists every project, so this must stay cheap: opening each
+    repo would make the list wait on all of them.
+    """
+    try:
+        mtime = (project_path / ".git" / "logs" / "HEAD").stat().st_mtime
+    except OSError:
+        return None
+    return datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+
+
 def purge_trash(base_path: Path) -> None:
     """Remove what an earlier ``delete_project`` could not (best effort)."""
     if not base_path.is_dir():
@@ -175,6 +190,8 @@ class ProjectListItem(BaseModel):
     id: str
     path: str
     title: str
+    # When git last moved this copy's HEAD (commit, pull, checkout); ISO 8601, UTC.
+    updated_at: Optional[str] = None
 
 
 class ListProjectsResponse(SuccessResponse):
@@ -317,6 +334,7 @@ class InitHandler(BaseHandler):
                     id=project_id,
                     path=str(item.resolve()),
                     title=title,
+                    updated_at=_last_git_activity(item),
                 )
             )
             logger.debug("Found project: %s", project_id)

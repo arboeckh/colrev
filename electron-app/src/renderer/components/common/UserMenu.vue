@@ -13,6 +13,11 @@ import {
 import { useAuthStore } from '@/stores/auth';
 import { useThemeStore } from '@/stores/theme';
 
+defineProps<{
+  /** The avatar alone, opening downwards: for a header, where a name has no room. */
+  compact?: boolean;
+}>();
+
 const router = useRouter();
 const auth = useAuthStore();
 const theme = useThemeStore();
@@ -46,7 +51,9 @@ async function handleSwitchAccount(login: string) {
   <DropdownMenu>
     <DropdownMenuTrigger
       data-testid="user-menu-trigger"
-      class="flex w-full items-center gap-2 rounded-md p-2 text-left text-sm outline-none hover:bg-accent transition-colors"
+      class="flex items-center gap-2 text-left text-sm outline-none hover:bg-accent transition-colors"
+      :class="compact ? 'rounded-full p-1.5 focus-visible:ring-2 focus-visible:ring-ring' : 'w-full rounded-md p-2'"
+      :aria-label="compact ? 'Account and appearance' : undefined"
     >
       <Avatar class="h-8 w-8 shrink-0">
         <AvatarImage v-if="auth.isAuthenticated && auth.user?.avatarUrl" :src="auth.user.avatarUrl" />
@@ -55,18 +62,37 @@ async function handleSwitchAccount(login: string) {
         </AvatarFallback>
       </Avatar>
 
-      <div v-if="auth.isAuthenticated" class="flex-1 min-w-0">
-        <p class="truncate text-sm font-medium leading-none">{{ auth.user?.name || auth.user?.login }}</p>
-        <p class="truncate text-xs text-muted-foreground mt-0.5">{{ auth.user?.email || `@${auth.user?.login}` }}</p>
-      </div>
-      <div v-else class="flex-1 min-w-0">
-        <p class="text-sm text-muted-foreground">Local Mode</p>
-      </div>
+      <template v-if="!compact">
+        <div v-if="auth.isAuthenticated" class="flex-1 min-w-0">
+          <p class="truncate text-sm font-medium leading-none">{{ auth.user?.name || auth.user?.login }}</p>
+          <p class="truncate text-xs text-muted-foreground mt-0.5">{{ auth.user?.email || `@${auth.user?.login}` }}</p>
+        </div>
+        <div v-else class="flex-1 min-w-0">
+          <p class="text-sm text-muted-foreground">Local Mode</p>
+        </div>
 
-      <EllipsisVertical class="h-4 w-4 shrink-0 text-muted-foreground" />
+        <EllipsisVertical class="h-4 w-4 shrink-0 text-muted-foreground" />
+      </template>
     </DropdownMenuTrigger>
 
-    <DropdownMenuContent align="end" side="top" class="w-[--reka-dropdown-menu-trigger-width]">
+    <DropdownMenuContent
+      align="end"
+      :side="compact ? 'bottom' : 'top'"
+      :class="compact ? 'w-60' : 'w-[--reka-dropdown-menu-trigger-width]'"
+    >
+      <!-- The trigger shows no name, so the menu says whose account this is -->
+      <template v-if="compact">
+        <DropdownMenuLabel>
+          <span class="block truncate text-sm font-medium">
+            {{ auth.isAuthenticated ? auth.user?.name || auth.user?.login : 'Local Mode' }}
+          </span>
+          <span v-if="auth.isAuthenticated" class="block truncate text-xs font-normal text-muted-foreground">
+            {{ auth.user?.email || `@${auth.user?.login}` }}
+          </span>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+      </template>
+
       <!-- Account list (when multiple accounts) -->
       <template v-if="auth.accounts.length > 1">
         <DropdownMenuLabel class="text-xs text-muted-foreground font-normal">Switch account</DropdownMenuLabel>
