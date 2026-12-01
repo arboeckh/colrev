@@ -96,7 +96,7 @@ test.describe('invitation-accept', () => {
     const invitations = window.locator('[data-testid="pending-invitations"]');
     await invitations.waitFor({ state: 'visible', timeout: 30_000 });
     await expect(invitations).toContainText(`${ALICE.login}/${DEFAULT_PROJECT_ID}`);
-    await expect(invitations).toContainText(`Invited by ${ALICE.login}`);
+    await expect(invitations).toContainText(`${ALICE.login} invited you to this review`);
     expect(fs.existsSync(bobProject)).toBe(false);
     await workspace.markPhase(electronApp, 'invitation-visible');
 

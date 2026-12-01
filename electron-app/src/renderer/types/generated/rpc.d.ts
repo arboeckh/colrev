@@ -1236,6 +1236,7 @@ export interface ProjectListItem {
   id: string;
   path: string;
   title: string;
+  updated_at?: string | null;
   [k: string]: unknown;
 }
 

@@ -29,6 +29,8 @@ export interface ProjectListItem {
   id: string;
   title: string;
   path: string;
+  /** When git last moved this copy (commit, pull, checkout); null while unknown. */
+  updatedAt: string | null;
   status: ProjectStatus | null;
   loading: boolean;
   error: string | null;
@@ -39,6 +41,12 @@ export const useProjectsStore = defineStore('projects', () => {
 
   // State
   const projects = ref<ProjectListItem[]>([]);
+  const isDiscovering = ref(false);
+  // False until the first discovery ends: until then an empty list means
+  // "not read yet", not "no reviews".
+  const hasDiscovered = ref(false);
+  const discoveryFailed = ref(false);
+  let rediscover = false;
   const currentProjectId = ref<string | null>(null);
   const currentProject = ref<Project | null>(null);
   const isLoadingProject = ref(false);
@@ -105,6 +113,7 @@ export const useProjectsStore = defineStore('projects', () => {
         id,
         title: title || id,
         path: path || `${backend.basePath}/${id}`,
+        updatedAt: null,
         status: null,
         loading: false,
         error: null,
@@ -113,6 +122,43 @@ export const useProjectsStore = defineStore('projects', () => {
         projects.value.unshift(item);
       } else {
         projects.value.push(item);
+      }
+    }
+  }
+
+  // Read the reviews on this computer from disk. A review already listed gets
+  // its title and date refreshed: a clone is listed under its repository name
+  // until its settings are read, and working in a review moves its date.
+  async function discoverProjects(): Promise<void> {
+    if (!backend.isRunning) return;
+    if (isDiscovering.value) {
+      // Asked for mid-read (a clone just finished): what is being read may
+      // predate it, so read once more.
+      rediscover = true;
+      return;
+    }
+    isDiscovering.value = true;
+    try {
+      const response = await backend.call('list_projects', {});
+      if (!response.success) return;
+      for (const found of response.projects) {
+        addProject(found.id, found.path, found.title);
+        const item = projects.value.find((p) => p.id === found.id);
+        if (item) {
+          item.title = found.title;
+          item.updatedAt = found.updated_at ?? null;
+        }
+      }
+      discoveryFailed.value = false;
+    } catch (err) {
+      discoveryFailed.value = true;
+      console.error('Failed to discover projects:', err);
+    } finally {
+      isDiscovering.value = false;
+      hasDiscovered.value = true;
+      if (rediscover) {
+        rediscover = false;
+        void discoverProjects();
       }
     }
   }
@@ -490,6 +536,9 @@ export const useProjectsStore = defineStore('projects', () => {
   return {
     // State
     projects,
+    isDiscovering,
+    hasDiscovered,
+    discoveryFailed,
     currentProjectId,
     currentProject,
     isLoadingProject,
@@ -505,6 +554,7 @@ export const useProjectsStore = defineStore('projects', () => {
     hasStaleSearchSources,
     // Actions
     addProject,
+    discoverProjects,
     removeProject,
     loadProjectStatus,
     loadProjectSettings,

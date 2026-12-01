@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Loader2, AlertCircle, Trash2, Info } from 'lucide-vue-next';
+import { Loader2, AlertCircle, Ellipsis, Trash2, Info } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -11,12 +11,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { formatDay, formatFullDate } from '@/lib/dates';
+import { forgetLastStep, getLastStep } from '@/lib/lastStep';
 import { useProjectsStore, type ProjectListItem } from '@/stores/projects';
 import { useBackendStore } from '@/stores/backend';
 import { useNotificationsStore } from '@/stores/notifications';
 import { useGitStore } from '@/stores/git';
 
-defineProps<{
+const props = defineProps<{
   projects: ProjectListItem[];
 }>();
 
@@ -33,23 +42,24 @@ const isDeleting = ref(false);
 // project when the dialog opens — the gallery itself reads no repos.
 const deleteTargetRemoteUrl = ref<string | null>(null);
 
+// Newest activity first; a review without a date (no git history) goes last.
+const rows = computed(() =>
+  [...props.projects]
+    .sort((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
+    .map((project) => ({
+      project,
+      name: project.title || project.id,
+      step: getLastStep(project.path) ?? '–',
+    })),
+);
+
 function openProject(project: ProjectListItem) {
   if (!isDeleting.value) {
     router.push(`/project/${project.id}`);
   }
 }
 
-// Two letters are enough to tell the tiles apart at a glance without asking
-// the list to describe each review.
-function initials(project: ProjectListItem): string {
-  const name = project.title || project.id;
-  const words = name.split(/[\s_-]+/).filter(Boolean);
-  const letters = words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2);
-  return letters.toUpperCase();
-}
-
-async function onDeleteClick(event: Event, project: ProjectListItem) {
-  event.stopPropagation();
+async function onDeleteClick(project: ProjectListItem) {
   projectToDelete.value = project;
   deleteTargetRemoteUrl.value = git.snapshotFor(project.id)?.remoteUrl ?? null;
   showDeleteDialog.value = true;
@@ -84,6 +94,7 @@ async function confirmDelete() {
       notifications.success('Review deleted', `Deleted ${projectToDelete.value.id}`);
       // A repo cloned again under this id must not inherit its snapshot.
       await git.forgetProject(projectToDelete.value.id);
+      forgetLastStep(projectToDelete.value.path);
       projectsStore.removeProject(projectToDelete.value.id);
     }
   } catch (err) {
@@ -99,49 +110,72 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <div class="grid gap-3 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]">
-    <div
-      v-for="project in projects"
-      :key="project.id"
-      role="button"
-      tabindex="0"
-      class="group relative flex cursor-pointer flex-col items-start gap-3 rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-primary/40 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      :data-testid="`project-row-${project.id}`"
-      @click="openProject(project)"
-      @keydown.enter.prevent="openProject(project)"
-      @keydown.space.prevent="openProject(project)"
-    >
-      <span
-        class="flex h-9 w-9 items-center justify-center rounded-lg bg-muted text-xs font-medium text-muted-foreground"
-        aria-hidden="true"
-      >
-        {{ initials(project) }}
-      </span>
-
-      <span class="min-w-0 w-full">
-        <span
-          class="block truncate text-sm font-medium"
-          :data-testid="`project-name-${project.id}`"
+  <div class="rounded-xl border border-border bg-card">
+    <Table class="min-w-[640px] table-fixed">
+      <TableHeader>
+        <TableRow class="hover:bg-transparent">
+          <TableHead class="h-11 pl-6 text-[13px] text-muted-foreground">Name</TableHead>
+          <TableHead class="h-11 w-40 text-[13px] text-muted-foreground">Step</TableHead>
+          <TableHead class="h-11 w-32 text-[13px] text-muted-foreground">Updated</TableHead>
+          <TableHead class="h-11 w-16"><span class="sr-only">Actions</span></TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody class="[&>tr:last-child]:border-0">
+        <TableRow
+          v-for="{ project, name, step } in rows"
+          :key="project.id"
+          class="cursor-pointer"
+          :data-testid="`project-row-${project.id}`"
+          @click="openProject(project)"
         >
-          {{ project.title || project.id }}
-        </span>
-        <span v-if="project.error" class="mt-1 flex items-center gap-1 text-xs text-destructive">
-          <AlertCircle class="h-3 w-3 shrink-0" />
-          <span class="truncate">{{ project.error }}</span>
-        </span>
-      </span>
-
-      <Button
-        variant="ghost"
-        size="icon"
-        class="absolute right-2 top-2 h-7 w-7 text-muted-foreground opacity-0 transition-opacity hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
-        :aria-label="`Delete ${project.title || project.id}`"
-        :data-testid="`delete-project-${project.id}`"
-        @click="onDeleteClick($event, project)"
-      >
-        <Trash2 class="h-4 w-4" />
-      </Button>
-    </div>
+          <TableCell class="h-[60px] overflow-hidden py-0 pl-6 pr-4">
+            <!-- The row takes the pointer; this takes the keyboard. Its click
+                 reaches the row. -->
+            <button
+              type="button"
+              class="block max-w-full truncate rounded-sm text-left text-[15px] font-medium text-ink-900 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :title="name"
+              :data-testid="`project-name-${project.id}`"
+            >
+              {{ name }}
+            </button>
+            <span v-if="project.error" class="flex items-center gap-1 text-xs text-destructive" :title="project.error">
+              <AlertCircle class="h-3 w-3 shrink-0" />
+              <span class="truncate">{{ project.error }}</span>
+            </span>
+          </TableCell>
+          <TableCell class="truncate py-0 text-ink-600" :data-testid="`project-step-${project.id}`">{{ step }}</TableCell>
+          <TableCell class="truncate py-0 text-muted-foreground" :title="formatFullDate(project.updatedAt)">
+            {{ formatDay(project.updatedAt) }}
+          </TableCell>
+          <TableCell class="py-0 pr-3 text-right" @click.stop>
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  class="text-muted-foreground"
+                  :aria-label="`More actions for ${name}`"
+                  :data-testid="`project-menu-${project.id}`"
+                >
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  class="text-destructive focus:text-destructive"
+                  :data-testid="`delete-project-${project.id}`"
+                  @select="onDeleteClick(project)"
+                >
+                  <Trash2 class="mr-2 h-4 w-4 text-destructive" />
+                  Delete from this computer
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>
   </div>
 
   <!-- Delete confirmation dialog -->

@@ -86,7 +86,10 @@ test('a colleague who clones it on a fresh home puts the PDFs back', async ({ pa
   await preview.restartMain();
   try {
     await openApp(page, preview);
+    await page.getByTestId('tab-github').click({ timeout: 30_000 });
     await page.getByTestId(`clone-repo-${ID}`).click({ timeout: 30_000 });
+    await expect(page.getByTestId(`open-repo-${ID}`)).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('tab-reviews').click();
     await expect(page.getByTestId(`project-row-${ID}`)).toBeVisible({ timeout: 30_000 });
     await page.evaluate((id) => (location.hash = `#/project/${id}/pdfs`), ID);
     const chooser = page.waitForEvent('filechooser');

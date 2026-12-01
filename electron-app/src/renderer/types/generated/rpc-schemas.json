@@ -7052,6 +7052,18 @@
               "title": {
                 "title": "Title",
                 "type": "string"
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Updated At"
               }
             },
             "required": [

@@ -12,6 +12,7 @@ import { useSyncStore } from '@/stores/sync';
 import { useNotificationsStore } from '@/stores/notifications';
 import { usePendingChangesStore } from '@/stores/pendingChanges';
 import { Button } from '@/components/ui/button';
+import { useRememberStep } from '@/composables/useRememberStep';
 import ReviewerBranchBanner from '@/components/common/ReviewerBranchBanner.vue';
 
 const route = useRoute();
@@ -21,6 +22,8 @@ const git = useGitStore();
 const sync = useSyncStore();
 const notifications = useNotificationsStore();
 const pending = usePendingChangesStore();
+
+useRememberStep();
 
 // Load project when route changes
 async function loadProjectFromRoute(options: { force?: boolean } = {}) {

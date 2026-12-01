@@ -89,6 +89,7 @@ test.describe('fake GitHub backend', () => {
     );
     expect(backendReady).toBeTruthy();
 
+    await window.getByTestId('tab-github').click();
     const ghSection = window.locator('[data-testid="github-projects-section"]');
     await ghSection.waitFor({ state: 'visible', timeout: 30_000 });
 
