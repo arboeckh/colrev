@@ -140,11 +140,28 @@ const isRefreshingFinalCounts = ref(false);
 // the index change that follows a decision.
 const lastDecisionTime = ref(0);
 
+// Both queues load every record, not a page of them: the queue map and its
+// "of N" counter must show the whole round from the first record, rather than
+// growing when the first page is done. The map is bounded by width, not by
+// queue length.
+const QUEUE_LIMIT = 100_000;
+
 // Number of records to prefetch per batch in background
 const PREFETCH_BATCH_SIZE = 10;
+// Background enrichment fetches abstracts only this far ahead of the current
+// record. The whole queue is loaded, and fetching every missing abstract up
+// front would hold the serial RPC pipe (decisions queue behind it) and call
+// the metadata services for records the user may never reach today.
+const ENRICHMENT_LOOKAHEAD = 50;
 
 // Abort controller for cancelling ongoing background enrichment
 let enrichmentAbortController: AbortController | null = null;
+/** The enrichment loop is working through its window. */
+let isEnrichmentRunning = false;
+/** The last loop stopped on a failed batch: walking on does not restart it
+ * (a failing service would be called again on every decision); the next queue
+ * load does. */
+let enrichmentStoppedOnError = false;
 
 // --- Edit mode state ---
 // Editing decisions is the review walkthrough again: the records that already
@@ -162,8 +179,7 @@ const activeQueue = computed(() => (isEditMode.value ? editQueue.value : queue.v
 
 const isJumpOpen = ref(false);
 
-// The queue holds only what is loaded, so the palette searches that. Records
-// still on the server are reached by working forward, as they always were.
+// The queue holds every record of the round, so the palette searches all of it.
 const jumpItems = computed(() =>
   activeQueue.value.map((r) => ({
     id: r.id,
@@ -299,7 +315,7 @@ async function loadQueue() {
   try {
     const response = await backend.call('get_prescreen_queue', {
       project_id: projects.currentProjectId,
-      limit: 50,
+      limit: QUEUE_LIMIT,
       task_id: managedTask.value?.id,
     });
     // Project/branch switch mid-flight: this response belongs to the old
@@ -339,11 +355,28 @@ async function startBackgroundEnrichment() {
   enrichmentAbortController = new AbortController();
   const signal = enrichmentAbortController.signal;
 
+  isEnrichmentRunning = true;
+  enrichmentStoppedOnError = false;
+  try {
+    await runBackgroundEnrichment(signal);
+  } finally {
+    if (enrichmentAbortController?.signal === signal) isEnrichmentRunning = false;
+  }
+}
+
+/** Pending records in the window ahead of the current one, a batch of them. */
+function nextEnrichmentBatch(): string[] {
+  const start = Math.max(0, currentIndex.value);
+  return activeQueue.value
+    .slice(start, start + ENRICHMENT_LOOKAHEAD)
+    .filter((r) => r._enrichmentStatus === 'pending')
+    .slice(0, PREFETCH_BATCH_SIZE)
+    .map((r) => r.id);
+}
+
+async function runBackgroundEnrichment(signal: AbortSignal) {
   while (!signal.aborted) {
-    const recordsToEnrich = activeQueue.value
-      .filter((r) => r._enrichmentStatus === 'pending')
-      .slice(0, PREFETCH_BATCH_SIZE)
-      .map((r) => r.id);
+    const recordsToEnrich = nextEnrichmentBatch();
 
     if (recordsToEnrich.length === 0) break;
 
@@ -382,6 +415,7 @@ async function startBackgroundEnrichment() {
           record._enrichmentStatus = 'failed';
         }
       });
+      enrichmentStoppedOnError = true;
       break; // Stop loop on error to avoid hammering a failing API
     }
   }
@@ -418,6 +452,10 @@ async function enrichSingleRecord(recordId: string) {
 
 // Watch for index changes to prefetch next record
 watch(currentIndex, async (newIndex) => {
+  // The window moves with the current record: top it up with what came into
+  // view.
+  if (!isEnrichmentRunning && !enrichmentStoppedOnError) startBackgroundEnrichment();
+
   const nextRecord = activeQueue.value[newIndex + 1];
   if (nextRecord && nextRecord._enrichmentStatus === 'pending') {
     await enrichSingleRecord(nextRecord.id);
@@ -538,8 +576,8 @@ async function makeDecision(decision: 'include' | 'exclude') {
   }
 
   // Last record in the queue: from here the screen depends on backend facts
-  // (is there another page of records? what are the final counts?), so this
-  // is the one decision the user waits on.
+  // (did records arrive since the queue loaded? what are the final counts?),
+  // so this is the one decision the user waits on.
   isFinishing.value = true;
   try {
     // The write failed and rolled back — stay on the record.
@@ -580,10 +618,6 @@ function decide(decision: 'include' | 'exclude') {
 
 // --- Edit mode functions ---
 
-// Every decided record, not a page of them: the map is bounded by width, not
-// by queue length.
-const EDIT_QUEUE_LIMIT = 100_000;
-
 async function enterEditMode() {
   if (!projects.currentProjectId || !backend.isRunning) return;
   reviewIndexBeforeEdit = currentIndex.value;
@@ -600,7 +634,7 @@ async function loadEditQueue() {
   try {
     const response = await backend.call('get_prescreen_queue', {
       project_id: projects.currentProjectId,
-      limit: EDIT_QUEUE_LIMIT,
+      limit: QUEUE_LIMIT,
       task_id: managedTask.value?.id,
       decided: true,
     });

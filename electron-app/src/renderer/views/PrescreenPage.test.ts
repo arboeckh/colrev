@@ -19,6 +19,7 @@ import {
   type RendererTestContext,
 } from '@/test/harness';
 import { useProjectDataStore } from '@/stores/projectData';
+import type { PrescreenQueueRecord } from '@/types/generated/rpc';
 import PrescreenPage from './PrescreenPage.vue';
 
 vi.mock('@/components/layout/StepPageShell.vue', () => ({
@@ -482,5 +483,101 @@ describe('PrescreenPage last decision', () => {
 
     expect(wrapper.find('[data-testid="prescreen-complete-counting"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="prescreen-complete-total"]').exists()).toBe(true);
+  });
+});
+
+/**
+ * The queue map and its "Record n of N" counter show the whole round from the
+ * first record. They used to show a first page of 50 and grow once it was done.
+ */
+describe('PrescreenPage whole queue', () => {
+  let ctx: RendererTestContext;
+  const ids = Array.from({ length: 120 }, (_, i) => `r${i + 1}`);
+
+  beforeEach(() => {
+    ctx = setupRendererTest();
+    ctx.mock.rpc.onError('get_current_managed_review_task', { message: 'not managed' });
+    ctx.mock.rpc.on('list_managed_review_tasks', () => tasksResponse('prescreen'));
+  });
+
+  /** A queue that pages as the backend does: `limit` records, the full count. */
+  function stubPagedQueue(record: (id: string) => PrescreenQueueRecord) {
+    ctx.mock.rpc.on('get_prescreen_queue', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      total_count: ids.length,
+      records: ids.slice(0, (params.limit as number | undefined) ?? 50).map(record),
+    }));
+  }
+
+  it('shows every record of the round on the queue map from the start', async () => {
+    stubPagedQueue(queueRecord);
+
+    const wrapper = await mountPage(ctx);
+
+    expect(wrapper.find('[data-testid="prescreen-record-counter"]').text()).toBe(
+      'Record 1 of 120',
+    );
+    expect(wrapper.find('[data-testid="prescreen-progress-text"]').text()).toBe(
+      '0 decided / 120 total',
+    );
+  });
+
+  function stubEnrichment() {
+    ctx.mock.rpc.on('batch_enrich_records', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      enriched_count: params.record_ids.length,
+      failed_count: 0,
+      records: params.record_ids.map((id) => ({
+        id,
+        success: true,
+        record: { ...queueRecord(id), abstract: `Fetched ${id}` },
+      })),
+    }));
+    ctx.mock.rpc.on('enrich_record_metadata', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      enriched_fields: ['abstract'],
+      record: { ...queueRecord(params.record_id), abstract: 'Fetched' },
+    }));
+  }
+
+  function enrichedIds(): string[] {
+    return ctx.mock.rpc
+      .callsTo('batch_enrich_records')
+      .flatMap((c) => c.params.record_ids as string[]);
+  }
+
+  it('fetches missing abstracts only for the records just ahead', async () => {
+    stubPagedQueue((id) => ({ ...queueRecord(id), abstract: null, can_enrich: true }));
+    stubEnrichment();
+
+    await mountPage(ctx);
+
+    expect(enrichedIds()).toEqual(ids.slice(0, 50));
+  });
+
+  it('moves the abstract window along as records are decided', async () => {
+    stubPagedQueue((id) => ({ ...queueRecord(id), abstract: null, can_enrich: true }));
+    stubEnrichment();
+    ctx.mock.rpc.on('prescreen_record', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      record: {
+        id: params.record_id as string,
+        decision: params.decision as 'include' | 'exclude',
+        new_status: 'rev_prescreen_included',
+      },
+      remaining_count: ids.length - 1,
+      already_decided: false,
+    }));
+
+    const wrapper = await mountPage(ctx);
+    await wrapper.find('[data-testid="prescreen-btn-include"]').trigger('click');
+    await flushPromises();
+
+    expect(currentRecordId(wrapper)).toBe('r2');
+    expect(enrichedIds()).toEqual(ids.slice(0, 51));
   });
 });
