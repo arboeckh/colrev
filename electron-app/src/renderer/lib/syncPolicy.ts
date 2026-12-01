@@ -11,11 +11,15 @@
  * are allowed to diverge. The policy therefore syncs eagerly whenever the
  * operation cannot lose anything, and refuses entirely otherwise — it never
  * takes a risk on the user's behalf and never resolves a conflict silently.
+ * Uncommitted work is part of that window (it can be neither pushed nor
+ * pulled over), so the policy also saves it: see ADR 0007.
  */
 
 /** What the coordinator should do on this tick. */
 export type AutoSyncAction =
   | { kind: 'idle'; reason: IdleReason }
+  /** Commit the uncommitted work (ADR 0007). Local: needs no remote. */
+  | { kind: 'save' }
   | { kind: 'fetch' }
   | { kind: 'pull' }
   | { kind: 'push' }
@@ -47,6 +51,12 @@ export type IdleReason =
   | 'push-backoff'
   /** A pull failed (or was refused); the next attempt waits out a growing delay. */
   | 'pull-backoff'
+  /** Unsaved work is waiting for writes to go quiet before it is committed. */
+  | 'save-debounce'
+  /** An automatic save failed; the next attempt waits out a growing delay. */
+  | 'save-backoff'
+  /** Unsaved work on `main`, which the app never commits to on its own. */
+  | 'read-only'
   | 'up-to-date';
 
 /** A remote operation that failed, and how many times in a row. */
@@ -102,6 +112,21 @@ export interface SyncPolicyInput {
   suspensions: readonly string[];
   autoPullEnabled: boolean;
   autoPushEnabled: boolean;
+  /** Commit uncommitted work without being asked (ADR 0007). */
+  autoSaveEnabled: boolean;
+  /** `main` is checked out. It is read-only in the app, so nothing is saved there. */
+  isOnMain: boolean;
+  /**
+   * ms since epoch of the last change to the uncommitted work (a writer RPC
+   * finishing, or the set of changed files moving); null when it predates this
+   * session, which counts as quiet.
+   */
+  lastChangeAt: number | null;
+  /** Quiet period after the last change before an auto-save fires, so a burst
+   * of writes becomes one commit instead of one commit per write. */
+  saveDebounceMs: number;
+  /** The last failed automatic save; null when there is none. */
+  saveFailure: OperationFailure | null;
   /** ms since epoch of the last successful fetch; null if never fetched. */
   lastFetchAt: number | null;
   /** ms since epoch when the branch first became `ahead`; null if not ahead. */
@@ -200,9 +225,43 @@ function divergenceBlocker(input: SyncPolicyInput): IdleReason | null {
 }
 
 /**
+ * Why an automatic save of a dirty tree is held back right now, or `null`
+ * when it may go ahead.
+ *
+ * A save is a local commit: it needs no remote and no network, and it changes
+ * no file in the working tree. What it must not do is commit a state nobody
+ * would call finished:
+ *  - a merge in progress, which the commit would conclude with whatever is in
+ *    the tree, conflict markers included;
+ *  - a writer RPC's half-written output;
+ *  - work under a walkthrough, where the commit (it re-derives the project
+ *    status, seconds on a large record set) would queue in front of the
+ *    reviewer's next decisions on the serial backend. It is saved the moment
+ *    the walkthrough is left.
+ */
+export function autoSaveHold(input: SyncPolicyInput): IdleReason | null {
+  if (input.hasMergeConflict) return 'merge-conflict';
+  if (input.busy) return 'busy';
+  if (input.operationRunning) return 'operation-running';
+  if (input.suspensions.length > 0) return 'suspended';
+  if (input.isOnMain) return 'read-only';
+  if (input.lastChangeAt !== null && input.now - input.lastChangeAt < input.saveDebounceMs) {
+    return 'save-debounce';
+  }
+  if (inBackoff(input.saveFailure, input.now, input.retryBaseMs, input.retryMaxMs)) {
+    return 'save-backoff';
+  }
+  return null;
+}
+
+/**
  * Decide this tick's action.
  *
  * Precedence, highest first:
+ *  0. Save, when there is uncommitted work and nothing holds it back. It comes
+ *     first because it is local (it runs with no remote, and offline) and
+ *     because a dirty tree blocks both pull and resolve: saving is what lets
+ *     the rest of this list run at all.
  *  1. Hard blocks — nothing may run (no remote, mid-merge, busy). Offline is
  *     not one: it probes with a fetch on a backoff, because a fetch that
  *     succeeds is the only thing that can clear it.
@@ -219,6 +278,9 @@ function divergenceBlocker(input: SyncPolicyInput): IdleReason | null {
  *     while suspended — but it is the lowest priority.
  */
 export function decideAutoSync(input: SyncPolicyInput): AutoSyncAction {
+  const saveHold = input.autoSaveEnabled && !input.isClean ? autoSaveHold(input) : undefined;
+  if (saveHold === null) return { kind: 'save' };
+
   if (!input.hasRemote) return { kind: 'idle', reason: 'no-remote' };
 
   const backedOff = (f: OperationFailure | null) =>
@@ -316,6 +378,9 @@ export function decideAutoSync(input: SyncPolicyInput): AutoSyncAction {
 
   // Nothing automatic applies. Say why, so the UI can escalate the case that
   // needs a human instead of silently sitting still.
+  if (saveHold === 'save-debounce' || saveHold === 'save-backoff' || saveHold === 'read-only') {
+    return { kind: 'idle', reason: saveHold };
+  }
   if (input.behind > 0 && !input.isClean) return { kind: 'idle', reason: 'dirty' };
   return { kind: 'idle', reason: 'up-to-date' };
 }
@@ -345,6 +410,11 @@ export interface EscalationInput {
   isClean: boolean;
   hasMergeConflict: boolean;
   autoPullEnabled: boolean;
+  /**
+   * Auto-save is on and working, so a dirty tree clears itself and is not the
+   * user's to deal with. Optional: absent means the user saves by hand.
+   */
+  autoSaveActive?: boolean;
   /** Local `main` against `origin/main`. Optional: absent means no signal. */
   mainAhead?: number;
   mainBehind?: number;
@@ -355,7 +425,9 @@ export function computeSyncEscalation(input: EscalationInput): SyncEscalation | 
   if (!input.hasRemote) return null;
   if (input.hasMergeConflict) return 'merge-conflict';
   if (isDiverged(input)) return 'diverged';
-  if (input.behind > 0 && !input.isClean) return 'dirty-blocks-pull';
+  // With auto-save working, unsaved work is saved (then pulled or merged)
+  // without the user: a banner asking them to save it would only flicker.
+  if (input.behind > 0 && !input.isClean && !input.autoSaveActive) return 'dirty-blocks-pull';
   if (input.behind > 0 && !input.autoPullEnabled) return 'behind-auto-disabled';
   // `main` checked out is the branch case above; this is main from afar.
   if ((input.mainAhead ?? 0) > 0 && (input.mainBehind ?? 0) > 0 && !input.isOnMain) {

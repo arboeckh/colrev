@@ -13,9 +13,11 @@ import {
 import { isReviewerBranch, publishReviewerBranch } from '@/composables/useManagedTaskAccess';
 import { useGitStore } from '@/stores/git';
 import { usePendingChangesStore } from '@/stores/pendingChanges';
+import { useSyncStore } from '@/stores/sync';
 
 const git = useGitStore();
 const pending = usePendingChangesStore();
+const sync = useSyncStore();
 
 const open = computed({
   get: () => git.showBranchSwitchBlockedDialog,
@@ -103,10 +105,48 @@ function cancel() {
   git.blockedSwitchResume = null;
   open.value = false;
 }
+
+// With auto-save on, a blocked switch is not a question (ADR 0007). The work
+// would have been saved already had a walkthrough not been holding it back,
+// and leaving the walkthrough is what released it: the switch just got here
+// first. So do what "save and switch" does, unasked, and keep the dialog for
+// the case where that does not work.
+const savingAutomatically = ref(false);
+// One automatic attempt per blocked switch. A switch that is refused again
+// after a save that reported success is a disagreement about what "dirty"
+// means, and retrying it would loop.
+let triedAutomatically = false;
+
+async function saveAutomatically() {
+  savingAutomatically.value = true;
+  triedAutomatically = true;
+  try {
+    await git.refreshStatus();
+    if (!(await sync.saveNow())) return;
+    await publishReviewerBranch();
+    await switchToTarget();
+  } finally {
+    savingAutomatically.value = false;
+    if (!open.value) triedAutomatically = false;
+  }
+}
+
+watch(
+  open,
+  (isOpen) => {
+    if (!isOpen) {
+      if (!savingAutomatically.value) triedAutomatically = false;
+      return;
+    }
+    if (triedAutomatically || !sync.autoSaveEnabled || git.hasMergeConflict) return;
+    void saveAutomatically();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
-  <Dialog v-model:open="open">
+  <Dialog :open="open && !savingAutomatically" @update:open="open = $event">
     <DialogContent class="sm:max-w-[520px]" data-testid="branch-switch-blocked-dialog">
       <DialogHeader>
         <DialogTitle class="flex items-center gap-2 text-orange-500">

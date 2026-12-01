@@ -9,21 +9,27 @@ export interface ButtonDescriptor<S> {
 }
 
 /**
- * The push button covers two different quantities, and they are not
- * interchangeable: only one of them drains on its own.
+ * The push button covers two different quantities with different fates.
  *
- * Uncommitted work reaches the remote only when a human presses this button —
- * the write handlers stage but never commit (see `framework/__init__.py`), and
- * the sync coordinator refuses to commit on the user's behalf. Unpushed
- * commits, by contrast, are auto-push's job and disappear within seconds.
+ * Uncommitted work is committed by auto-save a few seconds after the writes
+ * stop (ADR 0007) — or, with auto-save off or held back, only when a human
+ * presses this button: the write handlers stage but never commit (see
+ * `framework/__init__.py`). Unpushed commits are auto-push's job.
  *
  * Adding them into one badge made auto-push look broken: the number sat still
  * through a successful push because the half that moved was never the half the
  * user was looking at. They are reported separately for that reason, and
  * `count` remains the total for callers that just need "is there anything".
  */
+
+/**
+ * What auto-save will do about uncommitted work. `held`: it is on, but waiting
+ * for the user to finish something (a walkthrough); the work is saved when
+ * they leave it.
+ */
+export type AutoSaveMode = 'on' | 'held' | 'off';
 export interface PushDescriptor extends ButtonDescriptor<PushStatus> {
-  /** Uncommitted/untracked files. Cleared only by pressing the button. */
+  /** Uncommitted/untracked files. Cleared by auto-save, or by pressing the button. */
   unsavedCount: number;
   /** Commits the remote lacks. Auto-push clears these without being asked. */
   unpushedCount: number;
@@ -57,12 +63,24 @@ function pushLabel(unsaved: number, unpushed: number): string {
   return 'Push';
 }
 
-function pushTooltip(unsaved: number, unpushed: number): string {
+/** The half of the tooltip that says who saves the unsaved work, and when. */
+function unsavedFate(autoSave: AutoSaveMode): string {
+  switch (autoSave) {
+    case 'on':
+      return 'They are saved automatically within a few seconds; click to save and push now.';
+    case 'held':
+      return 'They are saved automatically when you leave this step; click to save and push now.';
+    case 'off':
+      return 'Click to save and push them — automatic saving is turned off.';
+  }
+}
+
+function pushTooltip(unsaved: number, unpushed: number, autoSave: AutoSaveMode): string {
   if (unsaved > 0 && unpushed > 0) {
     return `${unsaved} unsaved change(s) and ${unpushed} unpushed commit(s). Click to save and push everything.`;
   }
   if (unsaved > 0) {
-    return `${unsaved} unsaved change(s). Click to save and push them — automatic sync never commits for you.`;
+    return `${unsaved} unsaved change(s). ${unsavedFate(autoSave)}`;
   }
   if (unpushed > 0) {
     return `${unpushed} commit(s) not yet pushed. This happens automatically; click to push now.`;
@@ -79,10 +97,13 @@ export interface GitSyncInput {
   isPushing: boolean;
   isPulling: boolean;
   hasRemote: boolean;
+  /** Absent means `off`: the count only moves when the button is pressed. */
+  autoSave?: AutoSaveMode;
 }
 
 export function computeGitSyncState(input: GitSyncInput): GitSyncState {
   const { ahead, behind, pendingCount, isOffline, isResolving, isPushing, isPulling, hasRemote } = input;
+  const autoSave = input.autoSave ?? 'off';
   const pushCount = ahead + pendingCount;
   const pullCount = behind;
   /** Every push descriptor carries the same split; only status/label/tooltip vary. */
@@ -148,7 +169,7 @@ export function computeGitSyncState(input: GitSyncInput): GitSyncState {
       push: push(
         pushCount > 0 ? 'active' : 'idle',
         pushLabel(pendingCount, ahead),
-        pushTooltip(pendingCount, ahead),
+        pushTooltip(pendingCount, ahead, autoSave),
       ),
       pull: { status: 'loading', label: 'Pulling...', count: pullCount, tooltip: 'Pulling from remote...' },
     };
@@ -172,7 +193,7 @@ export function computeGitSyncState(input: GitSyncInput): GitSyncState {
 
   if (pushCount > 0) {
     return {
-      push: push('active', pushLabel(pendingCount, ahead), pushTooltip(pendingCount, ahead)),
+      push: push('active', pushLabel(pendingCount, ahead), pushTooltip(pendingCount, ahead, autoSave)),
       pull: { status: 'idle', label: 'Pull', count: 0, tooltip: 'Nothing to pull.' },
     };
   }

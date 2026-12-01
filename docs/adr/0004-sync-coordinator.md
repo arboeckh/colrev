@@ -68,6 +68,10 @@ Pull and push have opposite risk profiles and are treated differently.
 
 ### Auto-sync never commits, and the UI says which half it owns
 
+> Superseded by ADR 0007: the coordinator now saves uncommitted work itself.
+> What follows is the behaviour with "Save my changes automatically" turned
+> off, and the reason the badge is split still stands.
+
 The write handlers stage but never commit (`framework/__init__.py`); a commit
 happens only when a human asks for one. That makes uncommitted work the
 *normal* state of the repo, not an edge case — and it means the coordinator's
@@ -222,7 +226,7 @@ appearing in a review.
 - **A modal on every pending change.** Rejected: unprompted modals mid-review
   get dismissed reflexively, so the one that matters gets dismissed too.
 - **Auto-committing pending work so the push badge drains to zero.**
-  Rejected: it is the one change that would make the counter behave the way a
+  Rejected here, adopted later (ADR 0007): it is the one change that would make the counter behave the way a
   first-time user expects, and it buys that by writing history nobody asked
   for. Commits in a systematic review carry provenance; a background
   "Save changes" over a half-finished screening pass is not a commit anyone

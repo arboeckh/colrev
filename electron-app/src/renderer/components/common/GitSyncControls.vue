@@ -28,6 +28,7 @@ const syncState = computed(() =>
     isPushing: git.isPushing,
     isPulling: git.isPulling,
     hasRemote: git.hasRemote,
+    autoSave: !sync.autoSaveEnabled ? 'off' : sync.isSuspended ? 'held' : 'on',
   }),
 );
 
