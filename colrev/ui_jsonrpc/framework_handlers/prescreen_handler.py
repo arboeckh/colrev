@@ -82,6 +82,10 @@ class PrescreenQueueRecord(BaseModel):
     # Set only for records that carry a decision (``decided`` or
     # ``include_decided``).
     decision: Optional[Decision] = None
+    # Why the record was excluded before the prescreen (by prep, manual
+    # preparation or a prescreen package), e.g. "excluded in manual
+    # preparation". Such an exclusion cannot be flipped to included here.
+    prescreen_exclusion: Optional[str] = None
 
 
 class GetPrescreenQueueResponse(ProjectResponse):
@@ -227,6 +231,11 @@ class PrescreenHandler(BaseHandler):
             else RecordState.rev_prescreen_excluded
         )
         already_decided = current_status == target_status
+
+        if not already_decided and req.decision == "include":
+            locked_reason = _locked_exclusion_reason(record_dict)
+            if locked_reason is not None:
+                raise InvalidStateError(locked_reason)
 
         valid_source_states = {
             RecordState.md_processed,
@@ -394,6 +403,13 @@ class PrescreenHandler(BaseHandler):
             )
             if current_status == target:
                 continue
+            if change.decision == "include":
+                locked_reason = _locked_exclusion_reason(record_dict)
+                if locked_reason is not None:
+                    skipped.append(
+                        SkippedChange(record_id=change.record_id, reason=locked_reason)
+                    )
+                    continue
             record = colrev.record.record.Record(record_dict)
             prescreen_op.prescreen(
                 record=record, prescreen_inclusion=(change.decision == "include")
@@ -680,6 +696,27 @@ class PrescreenHandler(BaseHandler):
         }
 
 
+def _locked_exclusion_reason(record: dict) -> Optional[str]:
+    """Why an excluded record cannot be included in the prescreen, or None.
+
+    A record excluded before the prescreen carries ``prescreen_exclusion``
+    (colrev's prep exclusions, the Preprocessing Results "Exclude", a
+    prescreen package's scope rules). It may have left the pipeline with
+    incomplete metadata and without being deduplicated, so including it
+    here would send it on unprepared. A person's own prescreen exclusion
+    never sets the field and stays revisable.
+    """
+    if record.get(Fields.STATUS) != RecordState.rev_prescreen_excluded:
+        return None
+    exclusion = record.get(Fields.PRESCREEN_EXCLUSION)
+    if not exclusion:
+        return None
+    return (
+        f"Record '{record.get(Fields.ID)}' was excluded before the prescreen "
+        f"({exclusion}) and cannot be included here"
+    )
+
+
 def _format_queue_record(record: dict) -> dict:
     formatted: dict = {
         "id": record.get(Fields.ID),
@@ -697,6 +734,8 @@ def _format_queue_record(record: dict) -> dict:
         formatted["doi"] = record[Fields.DOI]
     if Fields.PUBMED_ID in record:
         formatted["pubmedid"] = record[Fields.PUBMED_ID]
+    if record.get(Fields.PRESCREEN_EXCLUSION):
+        formatted["prescreen_exclusion"] = record[Fields.PRESCREEN_EXCLUSION]
     has_abstract = Fields.ABSTRACT in record and record[Fields.ABSTRACT]
     has_enrichable_id = Fields.DOI in record or Fields.PUBMED_ID in record
     formatted["can_enrich"] = not has_abstract and has_enrichable_id

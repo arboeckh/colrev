@@ -668,3 +668,65 @@ describe('PrescreenPage coming back to a round', () => {
     expect(wrapper.find('[data-testid="prescreen-record-id"]').exists()).toBe(false);
   });
 });
+
+describe('PrescreenPage record excluded before the prescreen', () => {
+  let ctx: RendererTestContext;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    ctx = setupRendererTest();
+    // A managed round, so decided records are on the map from the start.
+    ctx.mock.rpc.on('get_current_managed_review_task', () => ({
+      success: true,
+      project_id: 'lit-review',
+      kind: 'prescreen' as const,
+      current_branch: 'review/prescreen/t1/me',
+      task: { id: 't1', kind: 'prescreen', state: 'active', reviewers: [], record_ids: RECORD_IDS } as
+        unknown as ManagedReviewTask,
+    }));
+    ctx.mock.rpc.on('get_prescreen_queue', () => ({
+      success: true,
+      project_id: 'lit-review',
+      total_count: RECORD_IDS.length,
+      records: [
+        {
+          ...queueRecord('r1'),
+          decision: 'exclude' as const,
+          prescreen_exclusion: 'excluded in manual preparation',
+        },
+        ...RECORD_IDS.slice(1).map((id) => ({ ...queueRecord(id), decision: null })),
+      ],
+    }));
+    ctx.mock.rpc.on('prescreen_record', () => new Promise(() => {}));
+    ctx.mock.rpc.on('update_prescreen_decisions', () => new Promise(() => {}));
+  });
+
+  it('shows why the exclusion is locked and offers no way to flip it', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    expect(currentRecordId(wrapper)).toBe('r2');
+
+    await wrapper.find('[data-testid="prescreen-btn-previous"]').trigger('click');
+    await flushPromises();
+    expect(currentRecordId(wrapper)).toBe('r1');
+
+    expect(wrapper.find('[data-testid="prescreen-btn-include"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="prescreen-decision-indicator"]').text()).toContain('Excluded');
+    expect(wrapper.find('[data-testid="prescreen-locked-exclusion"]').text()).toContain(
+      'excluded in manual preparation',
+    );
+
+    afterReading();
+    press('ArrowRight');
+    await flushPromises();
+
+    expect(ctx.mock.rpc.countOf('update_prescreen_decisions')).toBe(0);
+    expect(ctx.mock.rpc.countOf('prescreen_record')).toBe(0);
+    expect(currentRecordId(wrapper)).toBe('r1');
+  });
+
+  it('leaves records decided in the prescreen revisable', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    expect(wrapper.find('[data-testid="prescreen-locked-exclusion"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="prescreen-btn-include"]').exists()).toBe(true);
+  });
+});

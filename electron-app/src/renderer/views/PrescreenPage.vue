@@ -250,6 +250,16 @@ const excludedCount = computed(
 
 const isCurrentDecided = computed(() => currentRecord.value !== null && currentRecord.value._decision !== 'undecided');
 
+/** Why the current record was excluded before the prescreen (in preparation,
+ * or by a scope rule), or null. Such an exclusion is not the reviewer's to
+ * flip: the backend refuses to include the record, as it may have left the
+ * pipeline unprepared and not deduplicated. */
+const currentLockedExclusion = computed(() => {
+  const record = currentRecord.value;
+  if (!record || record._decision !== 'excluded') return null;
+  return record.prescreen_exclusion || null;
+});
+
 // In managed-review mode, abstracts were pre-fetched on dev before the task
 // was launched, so the reviewer branch should never re-fetch. Re-fetching
 // would write non-task metadata (abstract/journal/etc.) to the reviewer
@@ -634,6 +644,8 @@ function decide(decision: 'include' | 'exclude') {
   // Read-only: the buttons are disabled, so the arrow keys must not write either.
   if (isReadOnly.value) return;
   if (!currentRecord.value || !isCurrentRecordReady.value) return;
+  // The buttons are replaced by the "Excluded" indicator: no arrow key either.
+  if (currentLockedExclusion.value) return;
   if (isCurrentDecided.value) reviseDecision(decision);
   else makeDecision(decision);
 }
@@ -1120,11 +1132,19 @@ onUnmounted(() => {
             :disabled="!isCurrentRecordReady || isReadOnly"
             :is-submitting="isFinishing"
             :show-skip-to-next="!isEditMode && nextUndecidedIndex !== -1"
-            :editable="isCurrentDecided"
+            :editable="isCurrentDecided && !currentLockedExclusion"
             test-id-prefix="prescreen"
             @decide="decide"
             @skip-to-next="skipToNextUndecided"
           />
+          <p
+            v-if="currentLockedExclusion"
+            class="w-full max-w-xl mx-auto mt-2 text-xs text-muted-foreground text-center"
+            data-testid="prescreen-locked-exclusion"
+          >
+            Excluded before the prescreen ({{ currentLockedExclusion }}). This
+            decision cannot be changed here.
+          </p>
         </template>
       </RecordCard>
     </div>

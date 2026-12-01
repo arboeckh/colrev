@@ -983,6 +983,18 @@
                 "default": null,
                 "title": "Journal"
               },
+              "prescreen_exclusion": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Prescreen Exclusion"
+              },
               "pubmedid": {
                 "anyOf": [
                   {
@@ -2433,6 +2445,18 @@
                 ],
                 "default": null,
                 "title": "Journal"
+              },
+              "prescreen_exclusion": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Prescreen Exclusion"
               },
               "pubmedid": {
                 "anyOf": [
@@ -4349,6 +4373,18 @@
                 ],
                 "default": null,
                 "title": "Journal"
+              },
+              "prescreen_exclusion": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Prescreen Exclusion"
               },
               "pubmedid": {
                 "anyOf": [
