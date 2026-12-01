@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/tooltip';
 import type { WorkflowStepInfo, RecordCounts } from '@/types/project';
 import { useProjectsStore } from '@/stores/projects';
+import { forwardedStates } from '@/lib/sidebar';
 
 const props = defineProps<{
   step: WorkflowStepInfo;
@@ -48,13 +49,12 @@ const pendingRecords = computed(() => {
   }, 0);
 });
 
-// Count of records in non-terminal output states (successfully forwarded to later steps)
+// Count of records this step passed on to a later step (see forwardedStates).
+// None at data: its synthesized records go nowhere, and a "+n" there read as
+// records not approved yet, also once everything was approved.
 const forwardedRecords = computed(() => {
   if (props.suppressCounts || !props.recordCounts) return 0;
-  const terminal = new Set(props.step.terminalOutputStates ?? []);
-  return props.step.outputStates
-    .filter((state) => !terminal.has(state))
-    .reduce((sum, state) => sum + (props.recordCounts?.[state] ?? 0), 0);
+  return forwardedStates(props.step).reduce((sum, state) => sum + (props.recordCounts?.[state] ?? 0), 0);
 });
 
 // Count of new records (from delta) that have reached this step or beyond
