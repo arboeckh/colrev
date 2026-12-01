@@ -122,7 +122,8 @@ describe('RecordEditDialog', () => {
     expect(calls[0].params.record_ids).toEqual(['Smith2020']);
     expect(ctx.mock.rpc.callsTo('prep_man_update_record')).toHaveLength(0);
     expect(wrapper!.emitted('record-excluded')).toHaveLength(1);
-    expect(wrapper!.emitted('update:open')?.at(-1)).toEqual([false]);
+    const openEvents = wrapper!.emitted('update:open') ?? [];
+    expect(openEvents[openEvents.length - 1]).toEqual([false]);
   });
 
   it('shows a failed exclusion and stays open', async () => {
