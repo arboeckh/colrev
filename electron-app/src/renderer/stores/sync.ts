@@ -6,6 +6,8 @@ import { useConnectionStore } from './connection';
 import { useAuthStore } from './auth';
 import { useNotificationsStore } from './notifications';
 import { useProjectsStore } from './projects';
+import { usePendingChangesStore } from './pendingChanges';
+import { autoSaveMessage } from '@/lib/autoSave';
 import {
   computeSyncEscalation,
   decideAutoSync,
@@ -22,7 +24,9 @@ import {
  * Every fetch, pull and push in the renderer goes through here — automatic and
  * user-initiated alike — so there is exactly one place that knows about
  * suspension, debouncing, offline handling, invalidation and conflict
- * escalation. The git store's remote primitives are deliberately not on its
+ * escalation. It also saves: uncommitted work can be neither pushed nor pulled
+ * over, so committing it is the first step of keeping two clones close
+ * (ADR 0007). The git store's remote primitives are deliberately not on its
  * public surface (see `git.__remoteOps`), so a future call site cannot start
  * its own private sync path without the type checker and
  * `architecture.test.ts` both objecting.
@@ -54,6 +58,14 @@ const PUSH_DEBOUNCE_MS = 2_000;
  * would spend real work to reach the same "ask the user" every 5s.
  */
 const RESOLVE_RETRY_MS = 60_000;
+/**
+ * Quiet period after the last change to the uncommitted work before it is
+ * committed. Anchored to the *latest* change, unlike the push window: a commit
+ * is permanent history, so a burst of writes (an import followed by its
+ * preparation, a few fields of one form) should land as one commit, and the
+ * burst is over when the writes stop.
+ */
+const SAVE_DEBOUNCE_MS = 3_000;
 
 /**
  * First retry delay after a failed remote operation; it doubles with each
@@ -66,8 +78,18 @@ const RETRY_MAX_MS = 5 * 60_000;
 
 const AUTO_PULL_KEY = 'sync.autoPull';
 const AUTO_PUSH_KEY = 'sync.autoPush';
+const AUTO_SAVE_KEY = 'sync.autoSave';
 
-type RemoteOperation = 'fetch' | 'pull' | 'push' | 'pushBranch' | 'resolve' | 'fastForwardMain';
+type RemoteOperation =
+  | 'fetch'
+  | 'pull'
+  | 'push'
+  | 'pushBranch'
+  | 'resolve'
+  | 'fastForwardMain'
+  // Not remote, but it must not overlap a pull or a merge, which rewrite the
+  // tree it commits.
+  | 'save';
 
 function readPreference(key: string): boolean {
   try {
@@ -91,15 +113,19 @@ export const useSyncStore = defineStore('sync', () => {
   const connection = useConnectionStore();
   const notifications = useNotificationsStore();
   const projects = useProjectsStore();
+  const pending = usePendingChangesStore();
 
   const autoPullEnabled = ref(readPreference(AUTO_PULL_KEY));
   const autoPushEnabled = ref(readPreference(AUTO_PUSH_KEY));
+  const autoSaveEnabled = ref(readPreference(AUTO_SAVE_KEY));
 
   /** Active hold-off reasons, most recent last. Empty means auto-sync may run. */
   const suspensions = ref<string[]>([]);
 
   const lastFetchAt = ref<number | null>(null);
   const aheadSince = ref<number | null>(null);
+  /** When the uncommitted work last changed; starts the save debounce. */
+  const lastChangeAt = ref<number | null>(null);
   const lastResolveAttemptAt = ref<number | null>(null);
   const lastSyncAt = ref<number | null>(null);
   const lastIdleReason = ref<IdleReason | null>(null);
@@ -110,6 +136,7 @@ export const useSyncStore = defineStore('sync', () => {
   const mainPushFailure = ref<PushFailure | null>(null);
   const pullFailure = ref<OperationFailure | null>(null);
   const fetchFailure = ref<OperationFailure | null>(null);
+  const saveFailure = ref<OperationFailure | null>(null);
 
   /** A coordinator-driven git operation is in flight. */
   const busy = ref(false);
@@ -119,6 +146,7 @@ export const useSyncStore = defineStore('sync', () => {
 
   let tickTimer: ReturnType<typeof setInterval> | null = null;
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let fetchJitter = Math.floor(Math.random() * FETCH_JITTER_MS);
 
   const escalation = computed<SyncEscalation | null>(() =>
@@ -129,6 +157,7 @@ export const useSyncStore = defineStore('sync', () => {
       isClean: git.isClean,
       hasMergeConflict: git.hasMergeConflict,
       autoPullEnabled: autoPullEnabled.value,
+      autoSaveActive: autoSaveEnabled.value && saveFailure.value === null && !git.isOnMain,
       mainAhead: git.mainAhead,
       mainBehind: git.mainBehind,
       isOnMain: git.isOnMain,
@@ -142,7 +171,17 @@ export const useSyncStore = defineStore('sync', () => {
    * sync indicator: an automatic path that fails quietly must still say so
    * somewhere, or "synced" is a claim nobody can check.
    */
-  const problem = computed<{ kind: 'auth' | 'push' | 'pull'; message: string } | null>(() => {
+  const problem = computed<{
+    kind: 'auth' | 'push' | 'pull' | 'save';
+    message: string;
+  } | null>(() => {
+    // First: nothing after it can happen until the work is committed.
+    if (saveFailure.value) {
+      return {
+        kind: 'save',
+        message: 'Your changes could not be saved automatically. Saving will retry on its own; use the Save button to try now.',
+      };
+    }
     if (pushFailure.value?.kind === 'auth' || mainPushFailure.value?.kind === 'auth') {
       return {
         kind: 'auth',
@@ -203,6 +242,11 @@ export const useSyncStore = defineStore('sync', () => {
       suspensions: suspensions.value,
       autoPullEnabled: autoPullEnabled.value,
       autoPushEnabled: autoPushEnabled.value,
+      autoSaveEnabled: autoSaveEnabled.value,
+      isOnMain: git.isOnMain,
+      lastChangeAt: lastChangeAt.value,
+      saveDebounceMs: SAVE_DEBOUNCE_MS,
+      saveFailure: saveFailure.value,
       lastFetchAt: lastFetchAt.value,
       aheadSince: aheadSince.value,
       lastResolveAttemptAt: lastResolveAttemptAt.value,
@@ -347,6 +391,37 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   /**
+   * Commit the uncommitted work on the user's behalf (ADR 0007).
+   *
+   * Quiet when it works: the Save count dropping is the confirmation, and a
+   * toast per save would be one every few seconds. A failure is said once, then
+   * backed off — including the case where the engine found nothing to commit
+   * while the tree still reads dirty, which would otherwise be retried at the
+   * tick rate for as long as the two disagree.
+   */
+  async function saveNow(): Promise<boolean> {
+    const snapshot = git.snapshot;
+    const message = autoSaveMessage([
+      ...(snapshot?.stagedFiles ?? []),
+      ...(snapshot?.modifiedFiles ?? []),
+      ...(snapshot?.untrackedFiles ?? []),
+    ]);
+    const outcome = await runExclusive('save', () => pending.save(message, { quiet: true }));
+    if (outcome === 'saved' || git.isClean) {
+      saveFailure.value = null;
+      return true;
+    }
+    if (outcome === 'failed' && saveFailure.value === null) {
+      notifications.error(
+        'Changes not saved',
+        'Your changes could not be saved automatically. They are still on this computer; use the Save button to try again.',
+      );
+    }
+    saveFailure.value = nextFailure(saveFailure.value);
+    return false;
+  }
+
+  /**
    * Push a branch by name. The automatic loop only ever pushes the current
    * branch (and `main` after an unshared publish); this is for work committed
    * on a branch the user has since left (a reviewer branch), or that must be
@@ -418,6 +493,12 @@ export const useSyncStore = defineStore('sync', () => {
     // from earlier automatic failures is lifted: the button must try, not
     // report that the loop is waiting.
     clearFailures();
+    // With auto-save on, "sync now" means everything: unsaved work can be
+    // neither pushed nor pulled over, so leaving it out would make the button
+    // do nothing in exactly the case it is most likely to be pressed in.
+    if (autoSaveEnabled.value && !git.isClean && !git.hasMergeConflict && !git.isOnMain) {
+      await saveNow();
+    }
     await fetchNow();
     if (git.behind > 0 && git.ahead === 0 && git.isClean) {
       await pullNow();
@@ -441,6 +522,7 @@ export const useSyncStore = defineStore('sync', () => {
     mainPushFailure.value = null;
     pullFailure.value = null;
     fetchFailure.value = null;
+    saveFailure.value = null;
   }
 
   /**
@@ -459,6 +541,10 @@ export const useSyncStore = defineStore('sync', () => {
     switch (action.kind) {
       case 'idle':
         lastIdleReason.value = action.reason;
+        return;
+      case 'save':
+        lastIdleReason.value = null;
+        await saveNow();
         return;
       case 'fetch':
         lastIdleReason.value = null;
@@ -535,6 +621,30 @@ export const useSyncStore = defineStore('sync', () => {
     }, remaining);
   }
 
+  function clearSaveTimer(): void {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  }
+
+  /**
+   * Ask the policy again the moment the save debounce runs out, for the same
+   * reason `watchAhead` exists: sampled on the tick, a save would wait the
+   * debounce *plus* up to a tick, and the Save count would sit there looking
+   * stuck. Everything that can hold a save back is in the policy; this only
+   * decides when to ask it.
+   */
+  function watchUnsaved(): void {
+    clearSaveTimer();
+    if (!isRunning.value || !autoSaveEnabled.value || git.isClean) return;
+    const elapsed = lastChangeAt.value === null ? SAVE_DEBOUNCE_MS : Date.now() - lastChangeAt.value;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      void tick();
+    }, Math.max(0, SAVE_DEBOUNCE_MS - elapsed));
+  }
+
   async function tick(): Promise<void> {
     if (!projects.currentProjectId || !backend.isRunning) return;
     trackAhead();
@@ -551,6 +661,47 @@ export const useSyncStore = defineStore('sync', () => {
     () => {
       if (!isRunning.value) return;
       watchAhead();
+    },
+  );
+
+  // The uncommitted work changed: a writer RPC finished, or the set of changed
+  // files moved (an edit made outside the app shows up this way, on the next
+  // snapshot). Either restarts the quiet period.
+  watch(
+    () => {
+      const snap = git.snapshot;
+      return [
+        backend.runningOperation === null,
+        snap?.uncommittedChanges ?? 0,
+        (snap?.untrackedFiles ?? []).join('\n'),
+        (snap?.modifiedFiles ?? []).join('\n'),
+        (snap?.stagedFiles ?? []).join('\n'),
+      ].join('|');
+    },
+    () => {
+      lastChangeAt.value = Date.now();
+    },
+  );
+  // Whatever was holding a save back may just have lifted (a walkthrough
+  // closed, an operation finished, the switch was turned on): ask again.
+  watch(
+    () =>
+      [
+        isRunning.value,
+        autoSaveEnabled.value,
+        git.isClean,
+        lastChangeAt.value,
+        suspensions.value.length,
+        backend.runningOperation === null,
+        git.hasMergeConflict,
+      ] as const,
+    () => watchUnsaved(),
+  );
+  // A failed save belongs to the tree it failed on and the branch it was on.
+  watch(
+    () => [git.isClean, git.currentBranch] as const,
+    () => {
+      saveFailure.value = null;
     },
   );
 
@@ -615,6 +766,7 @@ export const useSyncStore = defineStore('sync', () => {
     });
     tickTimer = setInterval(() => void tick(), TICK_MS);
     watchAhead();
+    watchUnsaved();
     void tick();
   }
 
@@ -625,12 +777,14 @@ export const useSyncStore = defineStore('sync', () => {
       tickTimer = null;
     }
     clearPushTimer();
+    clearSaveTimer();
     offReconnect?.();
     offReconnect = null;
     clearFailures();
     suspensions.value = [];
     lastFetchAt.value = null;
     aheadSince.value = null;
+    lastChangeAt.value = null;
     lastResolveAttemptAt.value = null;
     lastIdleReason.value = null;
   }
@@ -644,6 +798,7 @@ export const useSyncStore = defineStore('sync', () => {
   function loadPreferences(): void {
     autoPullEnabled.value = readPreference(AUTO_PULL_KEY);
     autoPushEnabled.value = readPreference(AUTO_PUSH_KEY);
+    autoSaveEnabled.value = readPreference(AUTO_SAVE_KEY);
   }
 
   function setAutoPull(enabled: boolean): void {
@@ -656,10 +811,16 @@ export const useSyncStore = defineStore('sync', () => {
     writePreference(AUTO_PUSH_KEY, enabled);
   }
 
+  function setAutoSave(enabled: boolean): void {
+    autoSaveEnabled.value = enabled;
+    writePreference(AUTO_SAVE_KEY, enabled);
+  }
+
   return {
     // state
     autoPullEnabled,
     autoPushEnabled,
+    autoSaveEnabled,
     suspensions,
     lastFetchAt,
     lastSyncAt,
@@ -669,6 +830,7 @@ export const useSyncStore = defineStore('sync', () => {
     mainPushFailure,
     pullFailure,
     fetchFailure,
+    saveFailure,
     busy,
     isRunning,
     // getters
@@ -683,6 +845,7 @@ export const useSyncStore = defineStore('sync', () => {
     pushNow,
     pushBranchNow,
     resolveNow,
+    saveNow,
     fastForwardMainNow,
     syncNow,
     // lifecycle
@@ -693,5 +856,6 @@ export const useSyncStore = defineStore('sync', () => {
     loadPreferences,
     setAutoPull,
     setAutoPush,
+    setAutoSave,
   };
 });

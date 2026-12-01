@@ -119,6 +119,31 @@ describe('computeGitSyncState', () => {
     });
   });
 
+  describe('who saves the unsaved work', () => {
+    const unsaved = { ...base, pendingCount: 2 };
+
+    it('says auto-save has it when auto-save is on', () => {
+      const tooltip = computeGitSyncState({ ...unsaved, autoSave: 'on' }).push.tooltip;
+      expect(tooltip).toContain('saved automatically within a few seconds');
+    });
+
+    it('says when, if auto-save is waiting for the user to finish a step', () => {
+      const tooltip = computeGitSyncState({ ...unsaved, autoSave: 'held' }).push.tooltip;
+      expect(tooltip).toContain('saved automatically when you leave this step');
+    });
+
+    it('says the click is the only way when auto-save is off', () => {
+      expect(computeGitSyncState({ ...unsaved, autoSave: 'off' }).push.tooltip).toContain(
+        'automatic saving is turned off',
+      );
+      expect(computeGitSyncState(unsaved).push.tooltip).toContain('automatic saving is turned off');
+    });
+
+    it('keeps the button usable either way — a click saves now', () => {
+      expect(computeGitSyncState({ ...unsaved, autoSave: 'on' }).push.status).toBe('active');
+    });
+  });
+
   describe('unsaved vs unpushed', () => {
     /**
      * The bug this split exists to prevent: auto-push clears commits and
@@ -135,7 +160,7 @@ describe('computeGitSyncState', () => {
     it('labels uncommitted work as needing a save, not a push', () => {
       const state = computeGitSyncState({ ...base, pendingCount: 2 });
       expect(state.push.label).toBe('Save (2)');
-      expect(state.push.tooltip).toMatch(/never commits for you/i);
+      expect(state.push.tooltip).toMatch(/click to save and push/i);
     });
 
     it('says the unpushed half is automatic, so the count reads as pending', () => {

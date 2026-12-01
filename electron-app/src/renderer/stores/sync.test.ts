@@ -7,6 +7,7 @@ import { useNotificationsStore } from './notifications';
 import { useBackendStore } from './backend';
 import { useConnectionStore } from './connection';
 import { useAuthStore } from './auth';
+import { usePendingChangesStore } from './pendingChanges';
 import type { GitStateSnapshot } from '@/types/window';
 
 function snapshot(overrides: Partial<GitStateSnapshot> = {}): GitStateSnapshot {
@@ -55,6 +56,9 @@ describe('sync coordinator', () => {
     // The coordinator only ticks against a live backend and an open project.
     useBackendStore().status = 'running';
     localStorage.clear();
+    // Off by default here: the tests below are about what the coordinator does
+    // with a tree the user saves by hand. `auto-save` turns it back on.
+    localStorage.setItem('sync.autoSave', 'false');
   });
 
   it('pulls automatically when the pull is a fast-forward', async () => {
@@ -730,5 +734,165 @@ describe('sync coordinator', () => {
       expect(pushBranch).not.toHaveBeenCalled();
       expect(sync.escalation).toBe('main-diverged');
     });
+  });
+});
+
+describe('auto-save', () => {
+  const dirty = (overrides: Partial<GitStateSnapshot> = {}) =>
+    snapshot({
+      isClean: false,
+      uncommittedChanges: 1,
+      stagedFiles: ['data/records.bib'],
+      ...overrides,
+    });
+
+  /** Stand in for the commit: record the call and, on success, clean the tree. */
+  function stubSave(outcome: 'saved' | 'nothing' | 'failed' = 'saved') {
+    const git = useGitStore();
+    const pending = usePendingChangesStore();
+    const save = vi.fn(async () => {
+      if (outcome === 'saved') git.applySnapshot(snapshot({ ahead: 1 }));
+      return outcome;
+    });
+    pending.save = save;
+    return save;
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    useProjectsStore().currentProjectId = 'lit-review';
+    useBackendStore().status = 'running';
+    localStorage.clear();
+  });
+
+  it('commits uncommitted work without being asked, and says what it saved', async () => {
+    useGitStore().applySnapshot(dirty());
+    stubRemoteOps();
+    const save = stubSave();
+    const sync = useSyncStore();
+
+    await sync.tick();
+
+    expect(save).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledWith('Auto-save: records.bib', { quiet: true });
+  });
+
+  it('says nothing when it works — the count dropping is the confirmation', async () => {
+    useGitStore().applySnapshot(dirty());
+    stubRemoteOps();
+    stubSave();
+    const sync = useSyncStore();
+
+    await sync.tick();
+
+    expect(useNotificationsStore().history).toHaveLength(0);
+    expect(sync.problem).toBeNull();
+  });
+
+  it('saves a project that has no remote', async () => {
+    useGitStore().applySnapshot(dirty({ remoteUrl: null }));
+    const save = stubSave();
+
+    await useSyncStore().tick();
+
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it('holds off during a walkthrough and saves the moment it ends', async () => {
+    useGitStore().applySnapshot(dirty());
+    stubRemoteOps();
+    const save = stubSave();
+    const sync = useSyncStore();
+    await sync.fetchNow();
+
+    const release = sync.suspend('walkthrough');
+    await sync.tick();
+    expect(save).not.toHaveBeenCalled();
+
+    release();
+    await sync.tick();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it('does not save when the user turned it off', async () => {
+    useGitStore().applySnapshot(dirty());
+    stubRemoteOps();
+    const save = stubSave();
+    const sync = useSyncStore();
+    sync.setAutoSave(false);
+
+    await sync.tick();
+
+    expect(save).not.toHaveBeenCalled();
+    expect(localStorage.getItem('sync.autoSave')).toBe('false');
+  });
+
+  it('reports a failed save once and backs off instead of retrying every tick', async () => {
+    useGitStore().applySnapshot(dirty());
+    stubRemoteOps();
+    const save = stubSave('failed');
+    const sync = useSyncStore();
+    await sync.fetchNow();
+
+    await sync.tick();
+    await sync.tick();
+    await sync.tick();
+
+    expect(save).toHaveBeenCalledOnce();
+    expect(sync.lastIdleReason).toBe('save-backoff');
+    expect(sync.problem?.kind).toBe('save');
+    const errors = useNotificationsStore().history.filter((n) => n.type === 'error');
+    expect(errors).toHaveLength(1);
+  });
+
+  it('backs off when the engine finds nothing to commit but the tree still reads dirty', async () => {
+    useGitStore().applySnapshot(dirty());
+    stubRemoteOps();
+    const save = stubSave('nothing');
+    const sync = useSyncStore();
+    await sync.fetchNow();
+
+    await sync.tick();
+    await sync.tick();
+
+    expect(save).toHaveBeenCalledOnce();
+    // Not worth an error toast: nothing of the user's is at risk.
+    expect(useNotificationsStore().history.filter((n) => n.type === 'error')).toHaveLength(0);
+  });
+
+  it('includes unsaved work in an explicit "sync now"', async () => {
+    useGitStore().applySnapshot(dirty());
+    const ops = stubRemoteOps();
+    const save = stubSave();
+    const sync = useSyncStore();
+
+    await sync.syncNow();
+
+    expect(save).toHaveBeenCalledOnce();
+    // The save left the branch one commit ahead; the same click shares it.
+    expect(ops.push).toHaveBeenCalledOnce();
+  });
+
+  it('saves as soon as the quiet period ends, without waiting for the next tick', async () => {
+    vi.useFakeTimers();
+    try {
+      const git = useGitStore();
+      git.applySnapshot(snapshot());
+      stubRemoteOps();
+      const save = stubSave();
+      const sync = useSyncStore();
+      sync.start();
+      await vi.advanceTimersByTimeAsync(0);
+
+      git.applySnapshot(dirty());
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(save).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(save).toHaveBeenCalledOnce();
+      sync.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

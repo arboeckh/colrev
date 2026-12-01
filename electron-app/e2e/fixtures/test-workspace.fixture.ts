@@ -139,6 +139,9 @@ export const test = base.extend<TestWorkspaceFixtures>({
       // (the coordinator re-reads them in `start()`).
       localStorage.setItem('sync.autoPull', 'false');
       localStorage.setItem('sync.autoPush', 'false');
+      // Auto-save likewise: specs stage work and then assert on the unsaved
+      // count, the save-or-discard dialogs and the Save button.
+      localStorage.setItem('sync.autoSave', 'false');
       const dismiss = (): void => {
         const btn = document.querySelector<HTMLElement>(
           '[data-testid="keychain-explainer-continue"]',

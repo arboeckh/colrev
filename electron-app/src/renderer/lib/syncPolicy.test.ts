@@ -24,6 +24,13 @@ function input(overrides: Partial<SyncPolicyInput> = {}): SyncPolicyInput {
     suspensions: [],
     autoPullEnabled: true,
     autoPushEnabled: true,
+    // Off here so the rules below are tested as written for a tree the user
+    // saves by hand; `auto-save` turns it on.
+    autoSaveEnabled: false,
+    isOnMain: false,
+    lastChangeAt: null,
+    saveDebounceMs: 3_000,
+    saveFailure: null,
     lastFetchAt: NOW,
     aheadSince: null,
     lastResolveAttemptAt: null,
@@ -471,5 +478,111 @@ describe('main-diverged escalation', () => {
 
   it('is left to the branch rules when main is checked out', () => {
     expect(computeSyncEscalation({ ...base, mainAhead: 1, mainBehind: 2, isOnMain: true })).toBeNull();
+  });
+});
+
+describe('auto-save', () => {
+  const dirty = (overrides: Partial<SyncPolicyInput> = {}) =>
+    input({ autoSaveEnabled: true, isClean: false, ...overrides });
+
+  it('saves uncommitted work once the writes have gone quiet', () => {
+    expect(decideAutoSync(dirty({ lastChangeAt: NOW - 3_000 }))).toEqual({ kind: 'save' });
+  });
+
+  it('treats work left over from before this session as quiet', () => {
+    expect(decideAutoSync(dirty({ lastChangeAt: null }))).toEqual({ kind: 'save' });
+  });
+
+  it('waits out the quiet period, so a burst of writes is one commit', () => {
+    expect(decideAutoSync(dirty({ lastChangeAt: NOW - 1_000 }))).toEqual({
+      kind: 'idle',
+      reason: 'save-debounce',
+    });
+  });
+
+  it('leaves a clean tree alone', () => {
+    expect(decideAutoSync(input({ autoSaveEnabled: true }))).toEqual({
+      kind: 'idle',
+      reason: 'up-to-date',
+    });
+  });
+
+  it('does nothing when switched off', () => {
+    expect(decideAutoSync(dirty({ autoSaveEnabled: false })).kind).toBe('idle');
+  });
+
+  it('needs no remote and no connection — a save is a local commit', () => {
+    expect(decideAutoSync(dirty({ hasRemote: false }))).toEqual({ kind: 'save' });
+    expect(decideAutoSync(dirty({ isOnline: false }))).toEqual({ kind: 'save' });
+  });
+
+  it('never concludes a merge in progress', () => {
+    expect(decideAutoSync(dirty({ hasMergeConflict: true }))).toEqual({
+      kind: 'idle',
+      reason: 'merge-conflict',
+    });
+  });
+
+  it('never commits a writer operation’s half-written output', () => {
+    expect(decideAutoSync(dirty({ operationRunning: true }))).toEqual({
+      kind: 'idle',
+      reason: 'operation-running',
+    });
+  });
+
+  it('holds off during a walkthrough, and keeps the counts fresh meanwhile', () => {
+    expect(decideAutoSync(dirty({ suspensions: ['walkthrough#1'] }))).toEqual({
+      kind: 'idle',
+      reason: 'suspended',
+    });
+    expect(decideAutoSync(dirty({ suspensions: ['walkthrough#1'], lastFetchAt: null }))).toEqual({
+      kind: 'fetch',
+    });
+  });
+
+  it('waits for a remote operation in flight — a pull rewrites the tree it would commit', () => {
+    expect(decideAutoSync(dirty({ busy: true }))).toEqual({ kind: 'idle', reason: 'busy' });
+  });
+
+  it('never saves on main, which the app treats as read-only', () => {
+    expect(decideAutoSync(dirty({ isOnMain: true }))).toEqual({
+      kind: 'idle',
+      reason: 'read-only',
+    });
+  });
+
+  it('backs off after a failed save instead of retrying every tick', () => {
+    const failed = dirty({ saveFailure: { at: NOW - 5_000, count: 1 } });
+    expect(decideAutoSync(failed)).toEqual({ kind: 'idle', reason: 'save-backoff' });
+    expect(decideAutoSync({ ...failed, now: NOW + 15_000 })).toEqual({ kind: 'save' });
+  });
+
+  it('saves before anything else: a dirty tree blocks the pull and the merge', () => {
+    expect(decideAutoSync(dirty({ behind: 3 }))).toEqual({ kind: 'save' });
+    expect(decideAutoSync(dirty({ ahead: 1, behind: 3 }))).toEqual({ kind: 'save' });
+    expect(decideAutoSync(dirty({ ahead: 2, aheadSince: NOW - 10_000 }))).toEqual({ kind: 'save' });
+  });
+
+  it('still pushes what is committed while a save waits its turn', () => {
+    expect(
+      decideAutoSync(dirty({ lastChangeAt: NOW - 500, ahead: 1, aheadSince: NOW - 10_000 })),
+    ).toEqual({ kind: 'push' });
+  });
+
+  it('does not ask the user to save what auto-save is about to save', () => {
+    const base = {
+      hasRemote: true,
+      ahead: 0,
+      behind: 2,
+      isClean: false,
+      hasMergeConflict: false,
+      autoPullEnabled: true,
+    };
+    expect(computeSyncEscalation(base)).toBe('dirty-blocks-pull');
+    expect(computeSyncEscalation({ ...base, autoSaveActive: true })).toBeNull();
+    // Once saved, the same situation is a divergence, and that is still said.
+    expect(
+      computeSyncEscalation({ ...base, ahead: 1, isClean: true, autoSaveActive: true }),
+    ).toBe('diverged');
   });
 });

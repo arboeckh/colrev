@@ -40,16 +40,22 @@ function byTestId(id: string): HTMLElement {
   return el;
 }
 
-async function openBlockedSwitch(branch: string, target = 'dev') {
+async function openBlockedSwitch(
+  branch: string,
+  target = 'dev',
+  opts: { hasMergeConflict?: boolean; resume?: () => void } = {},
+) {
   ctx.setGitState({
     branch,
     isClean: false,
     uncommittedChanges: 1,
     modifiedFiles: ['data/records.bib'],
+    hasMergeConflict: opts.hasMergeConflict ?? false,
   });
   const git = useGitStore();
   git.blockedSwitchTarget = target;
   git.blockedSwitchDirty = { uncommittedCount: 1, untrackedCount: 0 };
+  git.blockedSwitchResume = opts.resume ?? null;
   git.showBranchSwitchBlockedDialog = true;
   wrapper = mount(BranchSwitchBlockedDialog, { attachTo: document.body });
   await flush();
@@ -71,6 +77,9 @@ function commitSucceeds(branch: string) {
 
 beforeEach(() => {
   ctx = setupRendererTest();
+  // The dialog is what a blocked switch shows when the user saves by hand;
+  // `with auto-save on` covers the other case.
+  localStorage.setItem('sync.autoSave', 'false');
   ctx.openProject();
   ctx.mock.rpc
     .on('get_status', statusResponse())
@@ -143,5 +152,62 @@ describe('BranchSwitchBlockedDialog', () => {
     await flush();
 
     expect(resumed).toBe(1);
+  });
+});
+
+describe('BranchSwitchBlockedDialog with auto-save on', () => {
+  beforeEach(() => {
+    localStorage.removeItem('sync.autoSave');
+  });
+
+  function dialog(): HTMLElement | null {
+    return document.body.querySelector('[data-testid="branch-switch-blocked-dialog"]');
+  }
+
+  it('saves, shares and switches without asking', async () => {
+    commitSucceeds(REVIEWER_BRANCH);
+    let resumed = 0;
+    await openBlockedSwitch(REVIEWER_BRANCH, 'dev', {
+      resume: () => {
+        resumed += 1;
+      },
+    });
+    await flush();
+    await flush();
+    await flush();
+
+    expect(dialog()).toBeNull();
+    const commits = ctx.mock.rpc.callsTo('commit_changes');
+    expect(commits).toHaveLength(1);
+    expect(commits[0].params.message).toBe('Auto-save: records.bib');
+    expect(ctx.mock.git.checkout).toHaveBeenCalledWith(TEST_PROJECT_PATH, 'dev');
+    // Shared while the reviewer branch was still checked out, as a click on
+    // "Save and share my decisions" would have.
+    expect(ctx.mock.git.push.mock.invocationCallOrder[0]).toBeLessThan(
+      ctx.mock.git.checkout.mock.invocationCallOrder[0],
+    );
+    expect(resumed).toBe(1);
+  });
+
+  it('asks after all when the save does not go through', async () => {
+    ctx.mock.rpc.onError('commit_changes', { message: 'index is locked' });
+    await openBlockedSwitch(REVIEWER_BRANCH);
+    await flush();
+    await flush();
+
+    expect(dialog()).not.toBeNull();
+    expect(ctx.mock.git.checkout).not.toHaveBeenCalled();
+    // The choice is still the user's: nothing was thrown away on their behalf.
+    expect(ctx.mock.rpc.countOf('discard_changes')).toBe(0);
+  });
+
+  it('never concludes a merge in progress on its own', async () => {
+    commitSucceeds('dev');
+    await openBlockedSwitch('dev', 'main', { hasMergeConflict: true });
+    await flush();
+    await flush();
+
+    expect(ctx.mock.rpc.countOf('commit_changes')).toBe(0);
+    expect(dialog()).not.toBeNull();
   });
 });

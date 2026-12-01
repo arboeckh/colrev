@@ -12,6 +12,9 @@ import { useGitStore } from './git';
  * "unsaved changes" count and the git store's cleanliness flag could disagree
  * whenever one refreshed and the other didn't. It now derives everything from
  * `git.snapshot` and owns only the write actions (commit / discard).
+ *
+ * It does not decide *when* to save. People do, through `commit`; and the sync
+ * coordinator does, through `save` (ADR 0007).
  */
 export const usePendingChangesStore = defineStore('pendingChanges', () => {
   const backend = useBackendStore();
@@ -40,36 +43,75 @@ export const usePendingChangesStore = defineStore('pendingChanges', () => {
     return counts;
   });
 
-  async function commit(message: string): Promise<boolean> {
-    if (!projects.currentProjectId || !backend.isRunning) return false;
-    const trimmed = message.trim();
-    if (!trimmed) return false;
+  /**
+   * `saved`: a commit was written. `nothing`: there was nothing to commit.
+   * `failed`: there was, and it could not be committed.
+   */
+  type CommitOutcome = 'saved' | 'nothing' | 'failed';
+
+  /** The commit in flight, so a second caller waits for it instead of racing it. */
+  let inFlight: Promise<CommitOutcome> | null = null;
+
+  async function runCommit(message: string, quiet: boolean): Promise<CommitOutcome> {
+    const projectId = projects.currentProjectId;
+    if (!projectId || !backend.isRunning) return 'failed';
 
     isCommitting.value = true;
     try {
       const response = await backend.call('commit_changes', {
-        project_id: projects.currentProjectId,
-        message: trimmed,
+        project_id: projectId,
+        message,
       });
-
-      if (!response.committed) {
-        notifications.info('Nothing to commit', response.message);
-        await git.refreshStatus();
-        return false;
-      }
-
-      notifications.success('Saved');
       await git.refreshStatus();
-      return true;
+      return response.committed ? 'saved' : 'nothing';
     } catch (err) {
-      notifications.error(
-        'Commit failed',
-        err instanceof Error ? err.message : 'Unknown error',
-      );
-      return false;
+      if (!quiet) {
+        notifications.error(
+          'Commit failed',
+          err instanceof Error ? err.message : 'Unknown error',
+        );
+      }
+      return 'failed';
     } finally {
       isCommitting.value = false;
     }
+  }
+
+  /**
+   * Commit everything that is uncommitted, and say which of the three things
+   * happened. `quiet` is the automatic path (ADR 0007): no toast either way,
+   * the caller decides what a failure is worth saying.
+   *
+   * A save can be asked for while another is running: the Save button against
+   * an automatic save, most often. The second caller waits for the first and
+   * then finds its work already done, rather than committing an empty index
+   * and reporting "nothing to commit" for a click that did reach its goal.
+   */
+  async function save(message: string, opts: { quiet?: boolean } = {}): Promise<CommitOutcome> {
+    const trimmed = message.trim();
+    if (!trimmed) return 'failed';
+    while (inFlight) {
+      await inFlight;
+      if (!hasPending.value) return 'saved';
+    }
+    const run = runCommit(trimmed, opts.quiet === true);
+    inFlight = run;
+    try {
+      return await run;
+    } finally {
+      inFlight = null;
+    }
+  }
+
+  async function commit(message: string): Promise<boolean> {
+    if (!projects.currentProjectId || !backend.isRunning) return false;
+    const outcome = await save(message);
+    if (outcome === 'saved') {
+      notifications.success('Saved');
+      return true;
+    }
+    if (outcome === 'nothing') notifications.info('Nothing to commit', 'No changes to commit');
+    return false;
   }
 
   /**
@@ -124,6 +166,7 @@ export const usePendingChangesStore = defineStore('pendingChanges', () => {
     stagedRecordCountsByType,
     // actions
     commit,
+    save,
     saveIfPending,
     discardAll,
   };

@@ -27,8 +27,10 @@ import {
 import { useGitStore } from '@/stores/git';
 import { useSyncStore } from '@/stores/sync';
 import { useAuthStore } from '@/stores/auth';
+import { usePendingChangesStore } from '@/stores/pendingChanges';
 
 const auth = useAuthStore();
+const pending = usePendingChangesStore();
 const git = useGitStore();
 const sync = useSyncStore();
 
@@ -55,8 +57,14 @@ const state = computed(() => {
   if (sync.problem?.kind === 'auth') {
     return { icon: AlertTriangle, label: 'Sign in to sync', tooltip: sync.problem.message };
   }
+  if (sync.problem?.kind === 'save') {
+    return { icon: AlertTriangle, label: 'Not saved', tooltip: sync.problem.message };
+  }
   if (sync.problem) {
     return { icon: AlertTriangle, label: 'Sync paused', tooltip: sync.problem.message };
+  }
+  if (pending.isCommitting) {
+    return { icon: Loader2, label: 'Saving', tooltip: 'Saving your changes…', spin: true };
   }
   if (sync.busy) {
     return { icon: Loader2, label: 'Syncing', tooltip: 'Talking to the remote…', spin: true };
@@ -108,6 +116,13 @@ const state = computed(() => {
         makes conflicts more likely, not less.
       </DropdownMenuLabel>
       <DropdownMenuSeparator />
+      <DropdownMenuCheckboxItem
+        :model-value="sync.autoSaveEnabled"
+        data-testid="toggle-auto-save"
+        @update:model-value="sync.setAutoSave($event)"
+      >
+        Save my changes automatically
+      </DropdownMenuCheckboxItem>
       <DropdownMenuCheckboxItem
         :model-value="sync.autoPullEnabled"
         data-testid="toggle-auto-pull"
