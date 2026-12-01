@@ -39,6 +39,10 @@ RECORDS = [
     # Untouched by the flip tests: fixed points for the decided-queue tests.
     {"ID": "Q1", "status": "rev_prescreen_included"},
     {"ID": "Q2", "status": "md_processed"},
+    # Excluded before the prescreen (Preprocessing Results "Exclude"): its
+    # exclusion must not be flipped to included.
+    {"ID": "X1", "status": "rev_prescreen_excluded",
+     "prescreen_exclusion": "excluded in manual preparation"},
     {"ID": "C1", "status": "rev_excluded", "file": "data/pdfs/C1.pdf",
      "screening_criteria": "focus=out;method=in"},
     # Screen-queue records for include_all_screen.
@@ -61,6 +65,10 @@ def _records_bib(entries: list[dict]) -> str:
         ]
         if "file" in entry:
             lines.append(f"   file                          = {{{entry['file']}}},")
+        if "prescreen_exclusion" in entry:
+            lines.append(
+                f"   prescreen_exclusion           = {{{entry['prescreen_exclusion']}}},"
+            )
         if "screening_criteria" in entry:
             lines.append(
                 f"   screening_criteria            = {{{entry['screening_criteria']}}},"
@@ -162,8 +170,30 @@ class TestDecidedQueues:
         result = response["result"]
 
         decisions = {r["id"]: r["decision"] for r in result["records"]}
-        assert decisions == {"P1": "include", "P2": "exclude", "Q1": "include"}
-        assert result["total_count"] == 3
+        assert decisions == {
+            "P1": "include",
+            "P2": "exclude",
+            "Q1": "include",
+            "X1": "exclude",
+        }
+        assert result["total_count"] == 4
+
+    def test_prescreen_queue_says_why_a_record_was_excluded_before_it(
+        self, handler, params
+    ) -> None:
+        response = _request(
+            handler, "get_prescreen_queue", {**params, "decided": True}
+        )
+        assert "error" not in response, response.get("error")
+        exclusions = {
+            r["id"]: r.get("prescreen_exclusion") for r in response["result"]["records"]
+        }
+        assert exclusions == {
+            "P1": None,
+            "P2": None,
+            "Q1": None,
+            "X1": "excluded in manual preparation",
+        }
 
     def test_prescreen_queue_default_still_returns_undecided_records(
         self, handler, params
@@ -193,7 +223,13 @@ class TestDecidedQueues:
         [
             (
                 "get_prescreen_queue",
-                {"P1": "include", "P2": "exclude", "Q1": "include", "Q2": None},
+                {
+                    "P1": "include",
+                    "P2": "exclude",
+                    "Q1": "include",
+                    "Q2": None,
+                    "X1": "exclude",
+                },
             ),
             (
                 "get_screen_queue",
@@ -281,6 +317,51 @@ class TestUpdatePrescreenDecisions:
         assert reasons["NOPE"] == "Record not found"
         assert "Invalid state" in reasons["A1"]
         assert _statuses_on_disk(project)["A1"] == "pdf_prepared"
+
+    def test_refuses_to_include_a_record_excluded_before_the_prescreen(
+        self, handler, params, project
+    ) -> None:
+        response = _request(
+            handler,
+            "update_prescreen_decisions",
+            {**params, "changes": [{"record_id": "X1", "decision": "include"}]},
+        )
+        assert "error" not in response, response.get("error")
+        result = response["result"]
+
+        assert result["changes_count"] == 0
+        assert result["updated_records"] == []
+        reasons = {s["record_id"]: s["reason"] for s in result["skipped"]}
+        assert "excluded before the prescreen" in reasons["X1"]
+        assert "excluded in manual preparation" in reasons["X1"]
+
+        record = _records_on_disk(project)["X1"]
+        assert record["colrev_status"].name == "rev_prescreen_excluded"
+        assert record["prescreen_exclusion"] == "excluded in manual preparation"
+
+    def test_prescreen_record_refuses_to_include_a_record_excluded_before_it(
+        self, handler, params, project
+    ) -> None:
+        response = _request(
+            handler,
+            "prescreen_record",
+            {**params, "record_id": "X1", "decision": "include"},
+        )
+        assert "error" in response
+        assert "excluded before the prescreen" in response["error"]["message"]
+        assert _statuses_on_disk(project)["X1"] == "rev_prescreen_excluded"
+
+    def test_prescreen_record_keeps_such_a_record_excluded(
+        self, handler, params, project
+    ) -> None:
+        response = _request(
+            handler,
+            "prescreen_record",
+            {**params, "record_id": "X1", "decision": "exclude"},
+        )
+        assert "error" not in response, response.get("error")
+        assert response["result"]["already_decided"] is True
+        assert _statuses_on_disk(project)["X1"] == "rev_prescreen_excluded"
 
     def test_rejects_an_invalid_decision(self, handler, params) -> None:
         response = _request(

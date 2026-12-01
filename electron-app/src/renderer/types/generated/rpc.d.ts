@@ -305,6 +305,7 @@ export interface PrescreenQueueRecord {
   doi?: string | null;
   id: string;
   journal?: string | null;
+  prescreen_exclusion?: string | null;
   pubmedid?: string | null;
   title?: string;
   year?: string;
