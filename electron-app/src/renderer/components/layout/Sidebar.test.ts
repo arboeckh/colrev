@@ -1,7 +1,7 @@
 /**
  * The sidebar's pipeline ends at Approve, and Release sits under it. Records
  * finished at the last step (data) are counted there, and what waits for
- * approval is counted on Approve.
+ * approval is counted on Approve once the pipeline has reached it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
@@ -9,6 +9,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import {
   makeProjectStatus,
   makeRecordCounts,
+  makeStatusStep,
   setupRendererTest,
   TEST_PROJECT_ID,
   type RendererTestContext,
@@ -54,6 +55,7 @@ describe('Sidebar', () => {
     useProjectsStore().currentProject!.status = makeProjectStatus({
       total_records: 2,
       currently: makeRecordCounts({ rev_synthesized: 2 }),
+      steps: [makeStatusStep('data', { state: 'complete' })],
     });
     const git = useGitStore();
     git.branches = [{ name: 'main' }, { name: 'dev' }] as never;
@@ -73,6 +75,35 @@ describe('Sidebar', () => {
 
     expect(wrapper.get('[data-testid="sidebar-data"]').text()).toContain('+2');
     expect(wrapper.get('[data-testid="sidebar-approve"]').text()).toMatch(/Approve\s*2/);
+  });
+
+  it('has no count on Approve while records are still at earlier steps', async () => {
+    useProjectsStore().currentProject!.status = makeProjectStatus({
+      total_records: 129,
+      currently: makeRecordCounts({ md_needs_manual_preparation: 3, md_processed: 126 }),
+      steps: [
+        makeStatusStep('prep', { state: 'in_progress', pending_records: 3 }),
+        makeStatusStep('data', { state: 'locked' }),
+      ],
+    });
+    const git = useGitStore();
+    git.branches = [{ name: 'main' }, { name: 'dev' }] as never;
+    git.devAheadOfMain = 7;
+    git.branchDelta = {
+      base_branch: 'main',
+      current_branch: 'dev',
+      source_branch: 'dev',
+      new_record_count: 129,
+      removed_record_count: 0,
+      changed_record_count: 0,
+      delta_by_state: { md_needs_manual_preparation: 3, md_processed: 126 },
+      source_branch_counts: { md_needs_manual_preparation: 3, md_processed: 126 },
+    };
+
+    const wrapper = await mountSidebar();
+
+    expect(wrapper.get('[data-testid="sidebar-prescreen"]').text()).toContain('126');
+    expect(wrapper.get('[data-testid="sidebar-approve"]').text()).toBe('Approve');
   });
 
   it('counts records finished at data on the approved version too', async () => {

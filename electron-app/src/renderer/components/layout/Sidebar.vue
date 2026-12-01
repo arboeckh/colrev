@@ -10,6 +10,7 @@ import { useGitStore } from '@/stores/git';
 import { useManagedReviewStore } from '@/stores/managedReview';
 import { type RecordCounts } from '@/types/project';
 import { PIPELINE_STEPS } from '@/lib/sidebar';
+import { unapprovedRecordCount } from '@/lib/approval';
 
 const props = defineProps<{
   projectId: string;
@@ -74,14 +75,12 @@ const showUnpublishedLegend = computed(
     git.branchDelta.new_record_count > 0,
 );
 
-// Records whose changes on the working copy are not approved yet: what waits
-// at the Approve step.
-const approveWaiting = computed(() => {
-  if (!git.hasDevBranch || git.devAheadOfMain === 0) return 0;
-  const delta = git.branchDelta;
-  if (!delta) return 0;
-  return delta.new_record_count + delta.changed_record_count + delta.removed_record_count;
-});
+// Records waiting at the Approve step. Like at any other step, none wait there
+// until the pipeline has reached it: work still on its way through the earlier
+// steps is not approved either, but it is not at Approve.
+const approveWaiting = computed(() =>
+  projects.getStepStatus('approve') === 'active' ? (unapprovedRecordCount(git.branchDelta) ?? 0) : 0,
+);
 
 // True when delta badges should render
 const showDelta = computed(() => git.isOnDev || managedReview.isOnReviewerBranch);

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
-import { setupRendererTest, TEST_PROJECT_ID, TEST_PROJECT_PATH, type RendererTestContext } from '@/test/harness';
+import { branchDeltaResponse, setupRendererTest, TEST_PROJECT_ID, TEST_PROJECT_PATH, type RendererTestContext } from '@/test/harness';
 import { useGitStore } from '@/stores/git';
 import ReleasePage from './ReleasePage.vue';
 
@@ -34,12 +34,13 @@ beforeEach(() => {
 
 describe('ReleasePage', () => {
   it('says that changes not approved yet stay out, and leads to Approve', async () => {
-    useGitStore().devAheadOfMain = 2;
+    useGitStore().devAheadOfMain = 7;
+    useGitStore().branchDelta = branchDeltaResponse({ new_record_count: 2 });
 
     const wrapper = await mountPage();
 
     expect(wrapper.get('[data-testid="release-unapproved-note"]').text()).toContain(
-      '2 changes are not approved yet',
+      '2 records not approved yet would not be in a release',
     );
     await wrapper.get('[data-testid="release-go-to-approve"]').trigger('click');
     expect(push).toHaveBeenCalledWith(`/project/${TEST_PROJECT_ID}/approve`);

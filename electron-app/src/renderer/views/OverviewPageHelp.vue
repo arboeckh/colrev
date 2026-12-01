@@ -22,7 +22,7 @@ import HelpSection from '@/components/layout/HelpSection.vue';
         <span class="text-ink-800 font-medium">Approve</span> step, the last one of the
         pipeline, makes that working copy the approved version of your review — on
         GitHub this lives on the <span class="text-ink-800 font-medium">main</span>
-        branch. The overview says how many changes are not approved yet and links there.
+        branch. The overview says how many records are not approved yet and links there.
         Approving publishes nothing and can be done as often as you like.
       </HelpSection>
 
