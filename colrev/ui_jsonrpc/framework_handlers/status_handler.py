@@ -139,6 +139,9 @@ class GetBranchDeltaResponse(ProjectResponse):
     removed_record_count: int
     changed_record_count: int
     delta_by_state: Dict[str, int]
+    # The states that the changed records (on both branches, with a different
+    # status) are in now, as delta_by_state gives them for the new records.
+    changed_by_state: Dict[str, int] = {}
     source_branch_counts: Dict[str, int]
 
 
@@ -408,11 +411,15 @@ class StatusHandler(BaseHandler):
         common_ids = source_ids & base_ids
 
         changed_count = 0
+        changed_by_state: Dict[str, int] = {}
         for rid in common_ids:
             cur_status = str(source_records[rid].get(Fields.STATUS, ""))
             base_status = str(base_records[rid].get(Fields.STATUS, ""))
             if cur_status != base_status:
                 changed_count += 1
+                changed_by_state[cur_status] = (
+                    changed_by_state.get(cur_status, 0) + 1
+                )
 
         delta_by_state: Dict[str, int] = {}
         for rid in new_ids:
@@ -441,6 +448,7 @@ class StatusHandler(BaseHandler):
             removed_record_count=len(removed_ids),
             changed_record_count=changed_count,
             delta_by_state=delta_by_state,
+            changed_by_state=changed_by_state,
             source_branch_counts=source_branch_counts,
         )
 

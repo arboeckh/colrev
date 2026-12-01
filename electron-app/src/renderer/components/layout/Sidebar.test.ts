@@ -77,6 +77,32 @@ describe('Sidebar', () => {
     expect(wrapper.get('[data-testid="sidebar-approve"]').text()).toMatch(/Approve\s*2/);
   });
 
+  it('counts on Approve only the records that have passed every step', async () => {
+    useProjectsStore().currentProject!.status = makeProjectStatus({
+      total_records: 129,
+      currently: makeRecordCounts({ rev_prescreen_excluded: 112, pdf_not_available: 9, rev_excluded: 5, rev_synthesized: 3 }),
+      steps: [makeStatusStep('data', { state: 'complete' })],
+    });
+    const git = useGitStore();
+    git.branches = [{ name: 'main' }, { name: 'dev' }] as never;
+    git.devAheadOfMain = 6;
+    git.branchDelta = {
+      base_branch: 'main',
+      current_branch: 'dev',
+      source_branch: 'dev',
+      new_record_count: 129,
+      removed_record_count: 0,
+      changed_record_count: 0,
+      delta_by_state: { rev_prescreen_excluded: 112, pdf_not_available: 9, rev_excluded: 5, rev_synthesized: 3 },
+      source_branch_counts: { rev_prescreen_excluded: 112, pdf_not_available: 9, rev_excluded: 5, rev_synthesized: 3 },
+    };
+
+    const wrapper = await mountSidebar();
+
+    expect(wrapper.get('[data-testid="sidebar-data"]').text()).toContain('+3');
+    expect(wrapper.get('[data-testid="sidebar-approve"]').text()).toMatch(/Approve\s*3$/);
+  });
+
   it('has no count on Approve while records are still at earlier steps', async () => {
     useProjectsStore().currentProject!.status = makeProjectStatus({
       total_records: 129,

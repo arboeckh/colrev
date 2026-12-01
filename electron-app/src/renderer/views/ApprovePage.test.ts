@@ -68,8 +68,9 @@ describe('ApprovePage', () => {
 
     const wrapper = await mountPage();
 
-    expect(wrapper.get('[data-testid="approve-unapproved-count"]').text()).toBe('2');
+    expect(wrapper.get('[data-testid="approve-ready-count"]').text()).toBe('2');
     expect(wrapper.get('[data-testid="approve-changes"]').text()).toBe('Approve 2 records');
+    expect(wrapper.find('[data-testid="approve-other-records"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="approve-approved-count"]').text()).toContain('4');
     expect(wrapper.find('[data-testid="approve-funnel"]').exists()).toBe(true);
 
@@ -80,6 +81,42 @@ describe('ApprovePage', () => {
     expect(ctx.mock.git.checkout).toHaveBeenCalledWith(TEST_PROJECT_PATH, 'main');
   });
 
+  it('counts only the records that have passed every step, and names the rest', async () => {
+    const git = useGitStore();
+    git.devAheadOfMain = 5;
+    git.branchDelta = branchDeltaResponse({
+      new_record_count: 129,
+      delta_by_state: { rev_prescreen_excluded: 112, pdf_imported: 9, rev_excluded: 5, rev_synthesized: 3 },
+      source_branch_counts: { rev_prescreen_excluded: 112, pdf_imported: 9, rev_excluded: 5, rev_synthesized: 3 },
+    });
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.get('[data-testid="approve-ready-count"]').text()).toBe('3');
+    expect(wrapper.get('[data-testid="approve-changes"]').text()).toBe('Approve 3 records');
+    expect(wrapper.get('[data-testid="approve-other-records"]').text()).toContain(
+      'Approving also takes along 126 other new or changed records',
+    );
+  });
+
+  it('says that no record has passed every step while records are on their way', async () => {
+    const git = useGitStore();
+    git.devAheadOfMain = 2;
+    git.branchDelta = branchDeltaResponse({
+      new_record_count: 129,
+      delta_by_state: { md_processed: 129 },
+      source_branch_counts: { md_processed: 129 },
+    });
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="approve-ready-count"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="approve-none-ready"]').text()).toContain(
+      'No record has passed every step yet. 129 records are new or changed',
+    );
+    expect(wrapper.get('[data-testid="approve-changes"]').text()).toBe('Approve changes');
+  });
+
   it('says so when no record is new or moved on, rather than counting commits', async () => {
     const git = useGitStore();
     git.devAheadOfMain = 7;
@@ -87,7 +124,7 @@ describe('ApprovePage', () => {
 
     const wrapper = await mountPage();
 
-    expect(wrapper.find('[data-testid="approve-unapproved-count"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="approve-ready-count"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="approve-unapproved-other"]').text()).toContain('No record is new');
     expect(wrapper.get('[data-testid="approve-changes"]').text()).toBe('Approve changes');
   });

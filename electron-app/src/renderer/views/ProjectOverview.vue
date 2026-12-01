@@ -48,7 +48,7 @@ import { useConnectionStore } from '@/stores/connection';
 import { useReviewDefinitionStore } from '@/stores/reviewDefinition';
 import { WORKFLOW_STEPS } from '@/types/project';
 import { stepForOperation } from '@/lib/stepStatus';
-import { unapprovedSubject } from '@/lib/approval';
+import { readyToApproveSubject } from '@/lib/approval';
 import { isDefinitionEmpty } from '@/lib/reviewDefinition';
 
 const router = useRouter();
@@ -83,7 +83,9 @@ const firstRunCta = computed<{ route: string; label: string } | undefined>(() =>
 // The pipeline has nothing left to run, but work waits for approval: the
 // header points at the Approve step, the end of the pipeline.
 const approveCta = computed<{ route: string; label: string } | undefined>(() => {
-  if (nextStep.value || isEmptyReview.value || !unapprovedText.value) return undefined;
+  if (nextStep.value || isEmptyReview.value || approvalState.value.kind === 'all-approved') {
+    return undefined;
+  }
   return { route: approveRoute.value, label: 'Continue to Approve' };
 });
 
@@ -222,9 +224,26 @@ const approveRoute = computed(() =>
 const releaseRoute = computed(() =>
   projects.currentProjectId ? `/project/${projects.currentProjectId}/release` : '/',
 );
+// What the Approve step holds. Records count there once they have passed every
+// step: work still on its way through the pipeline is not approved either, but
+// it is not waiting for approval. Once the pipeline has reached Approve with no
+// record that passed every step (all excluded, or only the settings changed),
+// there are still changes to approve.
+const approvalState = computed<
+  | { kind: 'all-approved' }
+  | { kind: 'ready' | 'changes' | 'in-progress'; text: string }
+>(() => {
+  if (!git.hasDevBranch || git.devAheadOfMain === 0) return { kind: 'all-approved' };
+  const ready = readyToApproveSubject(git.branchDelta);
+  if (ready) return { kind: 'ready', text: `${ready} ready to approve` };
+  if (projects.getStepStatus('approve') === 'active') {
+    return { kind: 'changes', text: 'Changes not approved yet' };
+  }
+  return { kind: 'in-progress', text: 'No records have reached Approve yet' };
+});
 const unapprovedText = computed(() => {
-  if (!git.hasDevBranch || git.devAheadOfMain === 0) return null;
-  return `${unapprovedSubject(git.branchDelta)} not approved yet`;
+  const state = approvalState.value;
+  return state.kind === 'ready' || state.kind === 'changes' ? state.text : null;
 });
 const latestRelease = computed(() => git.releases[0] ?? null);
 
@@ -359,6 +378,10 @@ reviewDefinition.loadDefinition();
               <template v-if="unapprovedText">
                 <ShieldCheck class="h-4 w-4 text-amber-600 shrink-0" />
                 <span data-testid="overview-unapproved">{{ unapprovedText }}</span>
+              </template>
+              <template v-else-if="approvalState.kind === 'in-progress'">
+                <ShieldCheck class="h-4 w-4 text-muted-foreground shrink-0" />
+                <span class="text-muted-foreground" data-testid="overview-none-ready">{{ approvalState.text }}</span>
               </template>
               <template v-else>
                 <CheckCircle2 class="h-4 w-4 text-green-600 shrink-0" />
