@@ -156,3 +156,29 @@ describe('ScreenPage', () => {
     expect(wrapper.get('[data-testid="screen-btn-exclude"]').attributes('aria-pressed')).toBe('true');
   });
 });
+
+describe('ScreenPage whole queue', () => {
+  it('shows every record of the round from the start, not a first page of 50', async () => {
+    const ctx = setupRendererTest();
+    ctx.openProject();
+    ctx.setGitState({ branch: 'dev' });
+    const ids = Array.from({ length: 120 }, (_, i) => `r${i + 1}`);
+    stubScreen(ctx, ids);
+    // Page as the backend does: `limit` records, the full count.
+    ctx.mock.rpc.on('get_screen_queue', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      total_count: ids.length,
+      criteria: { Relevant: { criterion_type: 'inclusion_criterion' } },
+      records: ids
+        .slice(0, (params.limit as number | undefined) ?? 50)
+        .map((id) => ({ id, title: `Title ${id}`, author: 'A', year: '2024' })),
+    }));
+
+    const wrapper = mount(ScreenPage);
+    mounted.push(wrapper);
+    await flushPromises();
+
+    expect(wrapper.find('[data-testid="screen-record-counter"]').text()).toBe('Record 1 of 120');
+  });
+});

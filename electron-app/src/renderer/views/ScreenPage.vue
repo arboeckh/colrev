@@ -104,6 +104,12 @@ const {
   onSwitchResolved: () => arrangeAccessAndLoad(),
 });
 
+// Both queues load every record, not a page of them: the queue map and its
+// "of N" counter must show the whole round from the first record, rather than
+// growing when the first page is done. The map is bounded by width, not by
+// queue length.
+const QUEUE_LIMIT = 100_000;
+
 const statusCounts = computed(() => projects.currentStatus?.currently ?? null);
 const completeIncludedCount = computed(() => statusCounts.value?.rev_included ?? 0);
 const completeExcludedCount = computed(() => statusCounts.value?.rev_excluded ?? 0);
@@ -188,7 +194,7 @@ async function loadQueue() {
   try {
     const response = await backend.call('get_screen_queue', {
       project_id: projects.currentProjectId,
-      limit: 50,
+      limit: QUEUE_LIMIT,
       task_id: managedTask.value?.id,
     });
     // Project/branch switch mid-flight: discard the stale response.
@@ -349,10 +355,6 @@ function confirmCriteriaDecision(decision: 'include' | 'exclude') {
 
 // --- Edit mode ---
 
-// Every decided record, not a page of them: the queue map is bounded by
-// width, not by queue length.
-const EDIT_QUEUE_LIMIT = 100_000;
-
 async function enterEditMode() {
   if (!projects.currentProjectId || !backend.isRunning) return;
   reviewIndexBeforeEdit = currentIndex.value;
@@ -369,7 +371,7 @@ async function loadEditQueue() {
   try {
     const response = await backend.call('get_screen_queue', {
       project_id: projects.currentProjectId,
-      limit: EDIT_QUEUE_LIMIT,
+      limit: QUEUE_LIMIT,
       task_id: managedTask.value?.id,
       decided: true,
     });
