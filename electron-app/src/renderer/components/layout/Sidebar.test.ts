@@ -41,12 +41,12 @@ beforeEach(() => {
 });
 
 describe('Sidebar', () => {
-  it('lists Approve last in the pipeline, and Release before Settings', async () => {
+  it('lists Approve last in the pipeline, then Release, and no Settings link', async () => {
     const wrapper = await mountSidebar();
     const ids = wrapper.findAll('a').map((a) => a.attributes('data-testid'));
     expect(ids.indexOf('sidebar-data')).toBeLessThan(ids.indexOf('sidebar-approve'));
     expect(ids.indexOf('sidebar-approve')).toBeLessThan(ids.indexOf('sidebar-release'));
-    expect(ids.indexOf('sidebar-release')).toBeLessThan(ids.indexOf('sidebar-settings'));
+    expect(ids).not.toContain('sidebar-settings');
     expect(wrapper.get('[data-testid="sidebar-release"]').attributes('href')).toBe(
       `/project/${TEST_PROJECT_ID}/release`,
     );

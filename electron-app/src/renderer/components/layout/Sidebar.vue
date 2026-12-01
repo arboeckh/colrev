@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { LayoutDashboard, BookOpen, Settings, Tag } from 'lucide-vue-next';
+import { LayoutDashboard, BookOpen, Tag } from 'lucide-vue-next';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import SidebarItem from './SidebarItem.vue';
 import { UserMenu } from '@/components/common';
@@ -23,7 +23,6 @@ const managedReview = useManagedReviewStore();
 
 const isOverviewActive = computed(() => route.name === 'project-overview');
 const isDefinitionActive = computed(() => route.meta.step === 'review_definition');
-const isSettingsActive = computed(() => route.name === 'project-settings');
 const isReleaseActive = computed(() => route.name === 'project-release');
 
 // Get record counts from the current project status
@@ -182,17 +181,6 @@ const downstreamStatesPerStep = computed(() => {
         <span>Release</span>
       </RouterLink>
 
-      <!-- Settings link. The page and its route already existed; nothing in the
-           app linked to it, so it was reachable only by typing the URL. -->
-      <RouterLink :to="`/project/${projectId}/settings`" data-testid="sidebar-settings"
-        class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] transition-colors mt-1" :class="[
-          isSettingsActive
-            ? 'bg-card border border-sidebar-border text-ink-900 font-medium'
-            : 'text-ink-600 hover:bg-card/60 hover:text-ink-900',
-        ]">
-        <Settings class="h-3.5 w-3.5" />
-        <span>Settings</span>
-      </RouterLink>
 
     </ScrollArea>
 
