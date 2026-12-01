@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, UserPlus } from 'lucide-vue-next';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -21,6 +22,8 @@ import { useReconcileGate } from '@/composables/useReconcileGate';
 import { isSoloTask } from '@/composables/useSoloReviewFinish';
 import { mapReadinessIssues, type MappedIssue } from './launch-readiness';
 import { useSyncStore } from '@/stores/sync';
+import { resolveNextStepRoute } from '@/lib/stepPageShell';
+import { WORKFLOW_STEPS } from '@/types/project';
 import type {
   GetManagedReviewTaskReadinessResponse,
   ManagedReviewTask,
@@ -52,6 +55,7 @@ const managedReview = useManagedReviewStore();
 const connection = useConnectionStore();
 const { isReadOnly } = useReadOnly();
 const { canNavigateToReconcile } = useReconcileGate();
+const router = useRouter();
 
 const offlineTooltip = 'Requires internet';
 
@@ -109,6 +113,29 @@ const reviewersDone = computed(
     activeTask.value.reviewer_progress.every((r) => r.pending_count === 0),
 );
 const displayTaskSolo = computed(() => isSoloTask(displayTask.value));
+
+// A round has been finished and nothing has become eligible since: the step is
+// done. Readiness then reports "no records are ready", which is true of a new
+// round but read, under a finished one, as "complete the earlier steps first",
+// above a launch form that cannot launch anything. Say the step is done and
+// point at the next one instead; once new records arrive, the form is back.
+const roundDone = computed(
+  () =>
+    !activeTask.value &&
+    tasks.value.some((task) => task.state === 'completed') &&
+    readiness.value != null &&
+    (readiness.value.eligible_count ?? 0) === 0,
+);
+const nextStepRoute = computed(() =>
+  resolveNextStepRoute(props.kind, projects.currentProjectId ?? null),
+);
+const nextStepLabel = computed(() => {
+  const idx = WORKFLOW_STEPS.findIndex((step) => step.id === props.kind);
+  return WORKFLOW_STEPS[idx + 1]?.label ?? null;
+});
+function goToNextStep() {
+  if (nextStepRoute.value) void router.push(nextStepRoute.value);
+}
 const remoteUrl = computed(() => git.remoteUrl);
 
 // Screen-only: criteria are required to launch and editable only on dev
@@ -368,7 +395,27 @@ defineExpose({ refreshData, activeTask, tasks });
            "can a NEW round be launched?", and rendering it above a finished task
            told users they were blocked while their own completed work sat below
            it with a Continue button. -->
-      <div v-if="!activeTask" class="space-y-3">
+      <div
+        v-if="roundDone"
+        class="flex flex-wrap items-center gap-3"
+        data-testid="round-done"
+      >
+        <Badge variant="default">Done</Badge>
+        <span class="text-sm text-muted-foreground">
+          Every record that has reached this step is {{ kind === 'screen' ? 'screened' : 'prescreened' }}. New records will show up here once they are ready.
+        </span>
+        <Button
+          v-if="nextStepRoute && nextStepLabel"
+          size="sm"
+          data-testid="round-done-next-btn"
+          @click="goToNextStep"
+        >
+          Continue to {{ nextStepLabel }}
+          <ArrowRight class="h-3.5 w-3.5 ml-1" />
+        </Button>
+      </div>
+
+      <div v-else-if="!activeTask" class="space-y-3">
         <div class="flex items-center gap-3">
           <Badge :variant="readiness?.ready ? 'default' : 'secondary'">
             {{ readiness?.ready ? 'Ready' : 'Not ready' }}
@@ -441,8 +488,8 @@ defineExpose({ refreshData, activeTask, tasks });
         <Separator />
       </template>
 
-      <!-- Create task form (when no active task) -->
-      <div v-if="!activeTask" class="space-y-4">
+      <!-- Create task form (when no active task, and something to launch) -->
+      <div v-if="!activeTask && !roundDone" class="space-y-4">
         <div class="space-y-1.5">
           <h3 class="text-sm font-medium">Reviewers</h3>
           <div
