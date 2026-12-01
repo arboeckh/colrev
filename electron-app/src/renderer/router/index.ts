@@ -12,7 +12,6 @@ const ManagedReviewWorkflowPage = () => import('@/views/ManagedReviewWorkflowPag
 const PdfsPage = () => import('@/views/PdfsPage.vue');
 const PreprocessingPage = () => import('@/views/PreprocessingPage.vue');
 const DataPage = () => import('@/views/DataPage.vue');
-const SettingsPage = () => import('@/views/SettingsPage.vue');
 const ApprovePage = () => import('@/views/ApprovePage.vue');
 const ReleasePage = () => import('@/views/ReleasePage.vue');
 
@@ -157,15 +156,6 @@ const routes: RouteRecordRaw[] = [
         component: ReleasePage,
         meta: {
           title: 'Release',
-          step: null,
-        },
-      },
-      {
-        path: 'settings',
-        name: 'project-settings',
-        component: SettingsPage,
-        meta: {
-          title: 'Settings',
           step: null,
         },
       },

@@ -135,9 +135,6 @@ describe('invalidation seam coverage', () => {
   const SEAM_EXEMPT: Record<string, string> = {
     'views/LandingPage.vue':
       'Review list — not scoped to one project’s working tree.',
-    'views/SettingsPage.vue':
-      'App-level settings (base path, backend); reads the projects store only ' +
-      'to name the current review, not to render working-tree data.',
     'views/ApprovePage.vue':
       'Renders store-derived state only (projects + git snapshot + branch delta); ' +
       'the seam refreshes those stores itself.',
