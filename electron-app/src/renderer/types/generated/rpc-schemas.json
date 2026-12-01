@@ -113,6 +113,7 @@
             "type": "string"
           },
           "explanation": {
+            "default": "",
             "title": "Explanation",
             "type": "string"
           },
@@ -133,7 +134,6 @@
         "required": [
           "project_id",
           "name",
-          "explanation",
           "criterion_type"
         ],
         "title": "AddScreeningCriterionRequest",

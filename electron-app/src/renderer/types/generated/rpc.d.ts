@@ -107,7 +107,7 @@ export interface AddScreeningCriterionRequest {
   base_path?: string | null;
   comment?: string | null;
   criterion_type: string;
-  explanation: string;
+  explanation?: string;
   name: string;
   project_id: string;
   verbose?: boolean;
