@@ -315,6 +315,7 @@ export const useGitStore = defineStore('git', () => {
       if (result.success) {
         await refreshStatus();
         await refreshBranchDiff();
+        void refreshBranchDelta(); // `main` moved, so what it lacks changed
         notifications.success('Main updated', 'Local main is now up to date with the remote.');
         return true;
       } else if (result.error === 'DIVERGED') {

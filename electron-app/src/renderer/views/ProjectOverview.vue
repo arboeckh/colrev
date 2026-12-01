@@ -48,6 +48,7 @@ import { useConnectionStore } from '@/stores/connection';
 import { useReviewDefinitionStore } from '@/stores/reviewDefinition';
 import { WORKFLOW_STEPS } from '@/types/project';
 import { stepForOperation } from '@/lib/stepStatus';
+import { unapprovedSubject } from '@/lib/approval';
 import { isDefinitionEmpty } from '@/lib/reviewDefinition';
 
 const router = useRouter();
@@ -223,7 +224,7 @@ const releaseRoute = computed(() =>
 );
 const unapprovedText = computed(() => {
   if (!git.hasDevBranch || git.devAheadOfMain === 0) return null;
-  return `${git.devAheadOfMain} change${git.devAheadOfMain !== 1 ? 's' : ''} not approved yet`;
+  return `${unapprovedSubject(git.branchDelta)} not approved yet`;
 });
 const latestRelease = computed(() => git.releases[0] ?? null);
 

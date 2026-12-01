@@ -21,7 +21,7 @@ import { useSyncStore } from '@/stores/sync';
 import { usePendingChangesStore } from '@/stores/pendingChanges';
 import { useConnectionStore } from '@/stores/connection';
 import { useSyncGate } from '@/composables/useSyncGate';
-import { releaseReadiness, unapprovedSummary } from '@/lib/approval';
+import { releaseReadiness, unapprovedSubject, unapprovedSummary } from '@/lib/approval';
 
 const router = useRouter();
 const projects = useProjectsStore();
@@ -42,6 +42,7 @@ const unapproved = computed(() =>
     unsavedChanges: pending.pendingCount,
   }),
 );
+const unapprovedWork = computed(() => unapprovedSubject(git.branchDelta));
 const hasUnapproved = computed(
   () => unapproved.value.kind === 'pending' || unapproved.value.kind === 'unsaved-only',
 );
@@ -148,8 +149,7 @@ function formatDate(dateStr: string) {
           <AlertTriangle class="h-3.5 w-3.5 text-amber-600" />
           <span class="text-xs text-amber-700">
             <template v-if="unapproved.kind === 'pending'">
-              {{ unapproved.unapprovedCommits }} change{{ unapproved.unapprovedCommits !== 1 ? 's are' : ' is' }}
-              not approved yet and would not be in a release.
+              {{ unapprovedWork }} not approved yet would not be in a release.
             </template>
             <template v-else-if="unapproved.kind === 'unsaved-only'">
               You have unsaved changes; they would not be in a release.
@@ -283,8 +283,7 @@ function formatDate(dateStr: string) {
               data-testid="release-dialog-unapproved"
             >
               <template v-if="unapproved.kind === 'pending'">
-                {{ unapproved.unapprovedCommits }} change{{ unapproved.unapprovedCommits !== 1 ? 's' : '' }}
-                not approved yet will not be in this release.
+                {{ unapprovedWork }} not approved yet will not be in this release.
               </template>
               <template v-else>Your unsaved changes will not be in this release.</template>
             </p>

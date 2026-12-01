@@ -62,12 +62,15 @@ describe('ApprovePage', () => {
       ...branchDeltaResponse({
         new_record_count: 2,
         delta_by_state: { rev_synthesized: 2 },
+        source_branch_counts: { rev_synthesized: 2, rev_excluded: 4 },
       }),
     };
 
     const wrapper = await mountPage();
 
-    expect(wrapper.get('[data-testid="approve-unapproved-count"]').text()).toBe('3');
+    expect(wrapper.get('[data-testid="approve-unapproved-count"]').text()).toBe('2');
+    expect(wrapper.get('[data-testid="approve-changes"]').text()).toBe('Approve 2 records');
+    expect(wrapper.get('[data-testid="approve-approved-count"]').text()).toContain('4');
     expect(wrapper.find('[data-testid="approve-funnel"]').exists()).toBe(true);
 
     await wrapper.get('[data-testid="approve-changes"]').trigger('click');
@@ -75,6 +78,18 @@ describe('ApprovePage', () => {
       expect(ctx.mock.git.merge).toHaveBeenCalledWith(TEST_PROJECT_PATH, 'dev', true),
     );
     expect(ctx.mock.git.checkout).toHaveBeenCalledWith(TEST_PROJECT_PATH, 'main');
+  });
+
+  it('says so when no record is new or moved on, rather than counting commits', async () => {
+    const git = useGitStore();
+    git.devAheadOfMain = 7;
+    git.branchDelta = branchDeltaResponse();
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-testid="approve-unapproved-count"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="approve-unapproved-other"]').text()).toContain('No record is new');
+    expect(wrapper.get('[data-testid="approve-changes"]').text()).toBe('Approve changes');
   });
 
   it('saves unsaved work before approving it', async () => {
