@@ -474,8 +474,9 @@ async function markNotAvailable(recordId: string) {
     });
 
     if (response.success) {
+      // No success toast: the row's status changes in place, and a stack of
+      // toasts covers the actions when marking several records in a row.
       applyLocalStatus(recordId, response.new_status);
-      notifications.success('Marked unavailable', recordId);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
@@ -498,8 +499,8 @@ async function undoNotAvailable(recordId: string) {
     });
 
     if (response.success) {
+      // No success toast, as for marking unavailable: the row shows the change.
       applyLocalStatus(recordId, response.new_status);
-      notifications.success('Restored', `${recordId} ready to upload`);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
