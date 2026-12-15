@@ -330,6 +330,34 @@ describe('progress events', () => {
     expect(backend.operationProgress).toBe(75);
   });
 
+  it('follows the ASReview feature build until it is done', () => {
+    const backend = useBackendStore();
+    ctx.mock.emitProgress({
+      kind: 'generic',
+      message: 'Building ASReview features for 40 records',
+      current: 0,
+      total: 40,
+      source: 'prescreen_ranking_features',
+    });
+    expect(backend.rankingFeatureProgress).toEqual({
+      current: 0,
+      total: 40,
+      message: 'Building ASReview features for 40 records',
+    });
+    // Other generic events leave it alone.
+    ctx.mock.emitProgress({ kind: 'generic', message: 'x', current: 1, total: 2 });
+    expect(backend.rankingFeatureProgress?.total).toBe(40);
+
+    ctx.mock.emitProgress({
+      kind: 'generic',
+      message: 'Built ASReview features for 40 records',
+      current: 40,
+      total: 40,
+      source: 'prescreen_ranking_features',
+    });
+    expect(backend.rankingFeatureProgress).toBeNull();
+  });
+
   it('ignores a total of zero rather than dividing by it', () => {
     const backend = useBackendStore();
     ctx.mock.emitProgress({

@@ -13,6 +13,7 @@ import {
   type RendererTestContext,
 } from '@/test/harness';
 import { useAuthStore } from '@/stores/auth';
+import { useBackendStore } from '@/stores/backend';
 import { useGitStore } from '@/stores/git';
 import { useManagedReviewStore } from '@/stores/managedReview';
 import { useSyncStore } from '@/stores/sync';
@@ -317,6 +318,201 @@ describe('ManagedReviewLaunchPanel', () => {
       expect(wrapper.find('[data-testid="round-done"]').exists()).toBe(false);
       expect(wrapper.find('[data-testid="launch-managed-task-btn"]').exists()).toBe(true);
       expect(wrapper.text()).toContain('3 eligible records');
+    });
+  });
+
+  describe('prescreen order', () => {
+    function launchable(prescreenSettings: unknown = null) {
+      ctx.mock.rpc
+        .on('list_managed_review_tasks', (p) => tasksResponse(p.kind, []))
+        .on('get_managed_review_task_readiness', (p) => ({
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          kind: p.kind,
+          ready: true,
+          current_branch: 'dev',
+          eligible_count: 5,
+          eligible_record_ids: ['R1'],
+          eligible_state: 'md_processed',
+          issues: [],
+          tracking: {} as never,
+          prescreen_settings: p.kind === 'prescreen' ? (prescreenSettings as never) : null,
+        }))
+        .on('create_managed_review_task', (p) => ({
+          success: true,
+          project_id: TEST_PROJECT_ID,
+          task: { ...task(p.kind, 0), reviewers: task(p.kind, 0).reviewers.slice(0, 1) },
+          launch_ref: 'abc',
+          enriched_count: 0,
+          enrichment_failed_count: 0,
+          enrichment_skipped_count: 0,
+        }));
+    }
+
+    async function mountAlone(kind: 'prescreen' | 'screen' = 'prescreen') {
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind } });
+      await flushPromises();
+      await wrapper.get('[data-testid="review-mode-alone"]').trigger('click');
+      return wrapper;
+    }
+
+    async function launch(wrapper: ReturnType<typeof mount>) {
+      await wrapper.get('[data-testid="launch-managed-task-btn"]').trigger('click');
+      await flushPromises();
+      return ctx.mock.rpc.callsTo('create_managed_review_task')[0].params;
+    }
+
+    it("starts from the project's default and launches with it", async () => {
+      launchable({
+        ranking: 'asreview',
+        model: 'elas_u5',
+        stopping: { rule: 'n_consecutive_irrelevant', n: 30 },
+      });
+      const wrapper = await mountAlone();
+
+      expect(
+        wrapper.get('[data-testid="prescreen-ranking-asreview"]').attributes('aria-checked'),
+      ).toBe('true');
+      expect(
+        (wrapper.get('[data-testid="prescreen-stopping-n"]').element as HTMLInputElement).value,
+      ).toBe('30');
+
+      expect((await launch(wrapper)).prescreen).toEqual({
+        ranking: 'asreview',
+        model: 'elas_u5',
+        stopping: { rule: 'n_consecutive_irrelevant', n: 30 },
+      });
+    });
+
+    it('launches in dataset order when the project has no default', async () => {
+      launchable();
+      const wrapper = await mountAlone();
+
+      expect(
+        wrapper.get('[data-testid="prescreen-ranking-dataset_order"]').attributes('aria-checked'),
+      ).toBe('true');
+      expect(wrapper.find('[data-testid="prescreen-stopping"]').exists()).toBe(false);
+      expect((await launch(wrapper)).prescreen).toMatchObject({ ranking: 'dataset_order' });
+    });
+
+    it('saves the choice made at launch, with its stopping rule', async () => {
+      launchable();
+      const wrapper = await mountAlone();
+
+      await wrapper.get('[data-testid="prescreen-ranking-asreview"]').trigger('click');
+      expect(
+        (wrapper.get('[data-testid="prescreen-stopping-n"]').element as HTMLInputElement).value,
+      ).toBe('50');
+      await wrapper.get('[data-testid="prescreen-stopping-n"]').setValue('75');
+
+      expect((await launch(wrapper)).prescreen).toEqual({
+        ranking: 'asreview',
+        model: 'elas_u5',
+        stopping: { rule: 'n_consecutive_irrelevant', n: 75 },
+      });
+    });
+
+    it('needs a whole number of at least one to stop after', async () => {
+      launchable();
+      const wrapper = await mountAlone();
+      await wrapper.get('[data-testid="prescreen-ranking-asreview"]').trigger('click');
+
+      for (const bad of ['0', '2.5', '']) {
+        await wrapper.get('[data-testid="prescreen-stopping-n"]').setValue(bad);
+        expect(
+          wrapper.get('[data-testid="launch-managed-task-btn"]').attributes('disabled'),
+        ).toBeDefined();
+      }
+    });
+
+    it('is not offered for the full-text screen', async () => {
+      launchable();
+      const wrapper = await mountAlone('screen');
+      expect(wrapper.find('[data-testid="prescreen-ranking"]').exists()).toBe(false);
+    });
+
+    it('shows the feature build while the launch runs', async () => {
+      launchable({ ranking: 'asreview', stopping: { rule: 'n_consecutive_irrelevant', n: 50 } });
+      // The harness marks the backend running without subscribing it to
+      // events: start it again for real.
+      const backend = useBackendStore();
+      backend.status = 'stopped';
+      await backend.start();
+      let finish: () => void = () => {};
+      ctx.mock.rpc.on(
+        'create_managed_review_task',
+        (p) =>
+          new Promise((resolve) => {
+            finish = () =>
+              resolve({
+                success: true,
+                project_id: TEST_PROJECT_ID,
+                task: { ...task(p.kind, 0), reviewers: task(p.kind, 0).reviewers.slice(0, 1) },
+                launch_ref: 'abc',
+                enriched_count: 0,
+                enrichment_failed_count: 0,
+                enrichment_skipped_count: 0,
+              });
+          }),
+      );
+      const wrapper = await mountAlone();
+      await wrapper.get('[data-testid="launch-managed-task-btn"]').trigger('click');
+      await flushPromises();
+
+      ctx.mock.emitProgress({
+        kind: 'generic',
+        message: 'Building ASReview features for 5 records',
+        current: 0,
+        total: 5,
+        source: 'prescreen_ranking_features',
+      });
+      await flushPromises();
+      expect(wrapper.get('[data-testid="launch-managed-task-btn"]').text()).toContain(
+        'Preparing the ASReview ranking',
+      );
+      expect(wrapper.get('[data-testid="prescreen-ranking-progress"]').text()).toBe(
+        'Building ASReview features for 5 records',
+      );
+
+      finish();
+      await flushPromises();
+      expect(wrapper.find('[data-testid="prescreen-ranking-progress"]').exists()).toBe(false);
+    });
+  });
+
+  describe('with a task ranked with ASReview', () => {
+    function rankedTask(): ManagedReviewTask {
+      const base = task('prescreen', 0);
+      return {
+        ...base,
+        prescreen: {
+          ranking: 'asreview',
+          model: 'elas_u5',
+          stopping: { rule: 'n_consecutive_irrelevant', n: 50 },
+        },
+        reviewer_progress: [
+          { ...base.reviewer_progress[0], completed_count: 4, pending_count: 0, stopped: true, not_screened_count: 6 },
+          { ...base.reviewer_progress[1], completed_count: 10, pending_count: 0 },
+        ],
+      } as ManagedReviewTask;
+    }
+
+    it('says how it ranks, and who stopped with how many unread', async () => {
+      ctx.mock.rpc.on('list_managed_review_tasks', (p) =>
+        tasksResponse(p.kind, p.kind === 'prescreen' ? [rankedTask()] : []),
+      );
+      const wrapper = mount(ManagedReviewLaunchPanel, { props: { kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.get('[data-testid="launch-task-ranking"]').text()).toBe(
+        'Ranked with ASReview (ELAS u5) · stop after 50 irrelevant in a row',
+      );
+      expect(wrapper.get('[data-testid="reviewer-stopped-alice"]').text()).toBe(
+        'stopped · 6 not screened',
+      );
+      expect(wrapper.find('[data-testid="reviewer-stopped-bob"]').exists()).toBe(false);
+      // A reviewer who stopped is through: reconciliation is next.
+      expect(wrapper.find('[data-testid="continue-to-reconcile-btn"]').exists()).toBe(true);
     });
   });
 

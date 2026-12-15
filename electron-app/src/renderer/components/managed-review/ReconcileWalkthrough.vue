@@ -13,7 +13,13 @@ import ReconcileDecisionButtons from './ReconcileDecisionButtons.vue';
 import ReconcileApplyBar from './ReconcileApplyBar.vue';
 import { collectRecordsById } from './reconcile-records';
 import BlockedRecordsBanner from './BlockedRecordsBanner.vue';
-import { selectedReviewerFor, type ReconcileKind, type ReviewerRole } from './reconcile-utils';
+import NotScreenedSummary from './NotScreenedSummary.vue';
+import {
+  isNotScreened,
+  selectedReviewerFor,
+  type ReconcileKind,
+  type ReviewerRole,
+} from './reconcile-utils';
 import type {
   ApplyReconciliationResponse,
   GetReconciliationPreviewResponse,
@@ -120,6 +126,20 @@ const currentRecord = computed<DisplayRecord | null>(() => {
 });
 
 const stagedCount = computed(() => Object.keys(stagedDecisions.value).length);
+
+// --- ASReview stopping rule ----------------------------------------------------
+// A reviewer of a ranked prescreen may stop once the rule fires. What they
+// left unread is "not screened": agreed with an exclusion, a conflict with an
+// inclusion, and excluded automatically when nobody read it.
+
+/** Auto-resolved exclusions of records nobody screened. */
+const notScreenedCount = computed(() => preview.value?.summary.not_screened_count ?? 0);
+const isSoloTask = computed(() => preview.value?.task.reviewers?.length === 1);
+const isRankedTask = computed(() => (preview.value?.screening ?? []).length > 0);
+/** The reviewer who never read the current conflict's record, if one did not. */
+const currentNotScreenedReviewer = computed(
+  () => currentItem.value?.reviewers.find((r) => isNotScreened(r.status)) ?? null,
+);
 const allDecided = computed(
   () => conflictItems.value.length > 0 && stagedCount.value === conflictItems.value.length,
 );
@@ -393,7 +413,7 @@ watch(
       <div class="space-y-1">
         <h3 class="text-lg font-medium">Waiting on reviewers</h3>
         <p class="text-sm text-muted-foreground">
-          {{ preview?.task.reviewers.length === 1 ? 'You' : 'Both reviewers' }} must finish all records before reconciliation can begin.
+          {{ preview?.task.reviewers.length === 1 ? 'You' : 'Both reviewers' }} must finish all records{{ isRankedTask ? ', or stop when the stopping rule fires,' : '' }} before reconciliation can begin.
           {{ pendingItems.length }} record{{ pendingItems.length === 1 ? '' : 's' }} still pending.
         </p>
       </div>
@@ -418,6 +438,11 @@ watch(
           {{ preview.summary.auto_resolved_count }} auto-resolved decision{{ preview.summary.auto_resolved_count === 1 ? '' : 's' }}.
         </p>
       </div>
+      <NotScreenedSummary
+        :screening="preview?.screening ?? []"
+        :not-screened-count="notScreenedCount"
+        :solo="isSoloTask"
+      />
       <BlockedRecordsBanner
         v-if="overridableBlockedItems.length > 0"
         :items="overridableBlockedItems"
@@ -441,6 +466,12 @@ watch(
         <BlockedRecordsBanner
           v-if="overridableBlockedItems.length > 0"
           :items="overridableBlockedItems"
+        />
+
+        <NotScreenedSummary
+          :screening="preview?.screening ?? []"
+          :not-screened-count="notScreenedCount"
+          :solo="isSoloTask"
         />
 
         <QueueMap
@@ -475,6 +506,15 @@ watch(
             @next="goTo(currentIndex + 1)"
           />
         </div>
+
+        <p
+          v-if="currentNotScreenedReviewer"
+          class="text-center text-xs text-muted-foreground"
+          data-testid="reconcile-not-screened-note"
+        >
+          {{ currentNotScreenedReviewer.github_login }} never read this record: they stopped
+          screening before it. Excluding it sides with them.
+        </p>
 
         <ReconcileDecisionButtons
           :decision="currentStagedDecision"

@@ -1251,6 +1251,11 @@
                 "default": null,
                 "title": "Last Seen Commit"
               },
+              "not_screened_count": {
+                "default": 0,
+                "title": "Not Screened Count",
+                "type": "integer"
+              },
               "pending_count": {
                 "title": "Pending Count",
                 "type": "integer"
@@ -1262,6 +1267,11 @@
                 ],
                 "title": "Role",
                 "type": "string"
+              },
+              "stopped": {
+                "default": false,
+                "title": "Stopped",
+                "type": "boolean"
               },
               "unpublished_count": {
                 "default": 0,
@@ -2000,6 +2010,11 @@
                 "default": null,
                 "title": "Last Seen Commit"
               },
+              "not_screened_count": {
+                "default": 0,
+                "title": "Not Screened Count",
+                "type": "integer"
+              },
               "pending_count": {
                 "title": "Pending Count",
                 "type": "integer"
@@ -2011,6 +2026,11 @@
                 ],
                 "title": "Role",
                 "type": "string"
+              },
+              "stopped": {
+                "default": false,
+                "title": "Stopped",
+                "type": "boolean"
               },
               "unpublished_count": {
                 "default": 0,
@@ -3415,6 +3435,11 @@
                 "default": null,
                 "title": "Last Seen Commit"
               },
+              "not_screened_count": {
+                "default": 0,
+                "title": "Not Screened Count",
+                "type": "integer"
+              },
               "pending_count": {
                 "title": "Pending Count",
                 "type": "integer"
@@ -3426,6 +3451,11 @@
                 ],
                 "title": "Role",
                 "type": "string"
+              },
+              "stopped": {
+                "default": false,
+                "title": "Stopped",
+                "type": "boolean"
               },
               "unpublished_count": {
                 "default": 0,
@@ -5274,6 +5304,11 @@
                 "default": null,
                 "title": "Last Seen Commit"
               },
+              "not_screened_count": {
+                "default": 0,
+                "title": "Not Screened Count",
+                "type": "integer"
+              },
               "pending_count": {
                 "title": "Pending Count",
                 "type": "integer"
@@ -5285,6 +5320,11 @@
                 ],
                 "title": "Role",
                 "type": "string"
+              },
+              "stopped": {
+                "default": false,
+                "title": "Stopped",
+                "type": "boolean"
               },
               "unpublished_count": {
                 "default": 0,
@@ -7685,6 +7725,11 @@
                 "default": null,
                 "title": "Last Seen Commit"
               },
+              "not_screened_count": {
+                "default": 0,
+                "title": "Not Screened Count",
+                "type": "integer"
+              },
               "pending_count": {
                 "title": "Pending Count",
                 "type": "integer"
@@ -7696,6 +7741,11 @@
                 ],
                 "title": "Role",
                 "type": "string"
+              },
+              "stopped": {
+                "default": false,
+                "title": "Stopped",
+                "type": "boolean"
               },
               "unpublished_count": {
                 "default": 0,

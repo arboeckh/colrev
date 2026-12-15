@@ -43,6 +43,9 @@ export interface SearchProgress {
   source?: string;
 }
 
+/** The progress events of the ASReview feature build (`prescreen_ranking.py`). */
+export const RANKING_FEATURES_SOURCE = 'prescreen_ranking_features';
+
 export const useBackendStore = defineStore('backend', () => {
   // State
   const status = ref<BackendStatus>('stopped');
@@ -58,6 +61,13 @@ export const useBackendStore = defineStore('backend', () => {
   const operationProgress = ref<number | null>(null);
   const operationTotal = ref<number>(0);
   const operationDone = ref<number>(0);
+
+  // The ASReview feature build of a prescreen ranked with it: at launch, or on
+  // a reviewer's first visit to the queue on a machine without the cache.
+  // Null when no build is under way (or the last one finished).
+  const rankingFeatureProgress = ref<{ current: number; total: number; message: string } | null>(
+    null,
+  );
 
   // Serial RPC queue visibility: the Python backend handles one request at a
   // time — this exposes what it is working on and what is waiting, so the UI
@@ -136,6 +146,7 @@ export const useBackendStore = defineStore('backend', () => {
   }
 
   function resetOperationProgress() {
+    rankingFeatureProgress.value = null;
     operationProgress.value = null;
     operationTotal.value = 0;
     operationDone.value = 0;
@@ -182,6 +193,13 @@ export const useBackendStore = defineStore('backend', () => {
         return;
       }
       case 'generic':
+        if (event.source === RANKING_FEATURES_SOURCE) {
+          rankingFeatureProgress.value =
+            total > 0 && current >= total
+              ? null
+              : { current, total, message: event.message };
+        }
+        return;
       default:
         // Appended to logs via onLog; no further state mutation.
         return;
@@ -489,6 +507,7 @@ export const useBackendStore = defineStore('backend', () => {
     basePath,
     searchProgress,
     operationProgress,
+    rankingFeatureProgress,
     rpcInFlight,
     rpcQueued,
     rpcInFlightSince,

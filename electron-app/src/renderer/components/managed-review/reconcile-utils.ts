@@ -13,6 +13,17 @@ const EXCLUDE_STATUSES: Record<ReconcileKind, string> = {
   screen: 'rev_excluded',
 };
 
+/**
+ * A reviewer's status on a record they never read: they stopped an
+ * ASReview-ranked prescreen before it (`stop_prescreen`). It counts as an
+ * exclusion nobody made.
+ */
+export const NOT_SCREENED_STATUS = 'not_screened';
+
+export function isNotScreened(status: string): boolean {
+  return status === NOT_SCREENED_STATUS;
+}
+
 export function reviewerStatusMatchesDecision(
   status: string,
   decision: 'include' | 'exclude',
@@ -31,13 +42,22 @@ export function reviewerStatusToDecision(
   return null;
 }
 
+/**
+ * The reviewer to side with for a decision. Against an inclusion, the
+ * reviewer who never read the record stands for its exclusion: siding with
+ * them records it as excluded, by whoever reconciles.
+ */
 export function selectedReviewerFor(
   item: ReconciliationPreviewItem,
   decision: 'include' | 'exclude',
   kind: ReconcileKind,
 ): ReviewerRole | null {
-  const match = item.reviewers.find((reviewer) =>
-    reviewerStatusMatchesDecision(reviewer.status, decision, kind),
-  );
+  const match =
+    item.reviewers.find((reviewer) =>
+      reviewerStatusMatchesDecision(reviewer.status, decision, kind),
+    ) ??
+    (decision === 'exclude'
+      ? item.reviewers.find((reviewer) => isNotScreened(reviewer.status))
+      : undefined);
   return match ? (match.role as ReviewerRole) : null;
 }

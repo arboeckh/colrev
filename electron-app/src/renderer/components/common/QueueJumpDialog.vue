@@ -23,9 +23,12 @@ const props = withDefaults(
     open: boolean;
     items: QueueJumpItem[];
     currentIndex: number;
+    /** The search field's prompt, for a dialog opened with a purpose. */
+    placeholder?: string;
     testIdPrefix?: string;
   }>(),
   {
+    placeholder: 'Jump to a record by title, author, year or ID...',
     testIdPrefix: 'prescreen',
   },
 );
@@ -151,7 +154,7 @@ function onOpenChange(value: boolean) {
         <Input
           ref="inputRef"
           v-model="query"
-          placeholder="Jump to a record by title, author, year or ID..."
+          :placeholder="placeholder"
           class="h-11 border-0 shadow-none focus-visible:ring-0 px-0"
           :data-testid="`${testIdPrefix}-jump-input`"
         />

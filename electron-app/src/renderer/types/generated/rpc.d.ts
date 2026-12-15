@@ -388,8 +388,10 @@ export interface ManagedReviewReviewerProgress {
   completed_count: number;
   github_login: string;
   last_seen_commit?: string | null;
+  not_screened_count?: number;
   pending_count: number;
   role: "reviewer_a" | "reviewer_b";
+  stopped?: boolean;
   unpublished_count?: number;
   [k: string]: unknown;
 }

@@ -9,10 +9,21 @@ import {
   Pencil,
   Search,
   ArrowRight,
+  Sparkles,
+  Shuffle,
+  Hand,
 } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   EmptyState,
   LoadErrorState,
@@ -39,7 +50,9 @@ import { useProjectDataStore } from '@/stores/projectData';
 import { describeAutomationMethod } from '@/lib/prescreenAutomation';
 import type {
   GetPrescreenAutomationReportResponse,
+  GetPrescreenQueueResponse,
   PrescreenQueueRecord,
+  PrescreenRankingState,
 } from '@/types/generated/rpc';
 
 // Enrichment status tracking
@@ -180,6 +193,45 @@ let reviewIndexBeforeEdit = 0;
 const activeQueue = computed(() => (isEditMode.value ? editQueue.value : queue.value));
 
 const isJumpOpen = ref(false);
+/** The jump dialog is open as "Find a record you know is relevant". */
+const isFindingRelevant = ref(false);
+
+// --- ASReview ranking -------------------------------------------------------
+//
+// A task ranked with ASReview (`task.prescreen.ranking`) serves its queue in
+// the order of the reviewer's model: decided records in decision order, then
+// the undecided ones, most likely relevant first. After each flushed decision
+// the page asks for the ranking again and reorders the records not yet shown;
+// the walkthrough never waits for it (ADR 0006).
+
+/** The reviewer's model state from the last queue load, for a ranked task. */
+const ranking = ref<PrescreenRankingState | null>(null);
+const isRanked = computed(
+  () => managedTask.value?.prescreen?.ranking === 'asreview' || ranking.value != null,
+);
+/** The reviewer stopped (`stop_prescreen`) and has not screened on since. */
+const isStopped = ref(false);
+/** Records the stop left unread. */
+const notScreenedCount = ref(0);
+/** After a stop, the reviewer chose to screen on: show the queue again. The
+ * next decision about an unread record undoes the stop. */
+const screeningOnAfterStop = ref(false);
+const isStopConfirmOpen = ref(false);
+const isStopping = ref(false);
+/** Records the reviewer has had on screen this visit. A new ranking reorders
+ * only the others: a record never moves once it has been seen. */
+let shownIds = new Set<string>();
+
+const stoppingProgress = computed(() => ranking.value?.stopping ?? null);
+const canStop = computed(
+  () =>
+    isRanked.value &&
+    !isEditMode.value &&
+    !isStopped.value &&
+    stoppingProgress.value?.fired === true &&
+    totalCount.value > 0,
+);
+const isRandomPhase = computed(() => ranking.value?.phase === 'random');
 
 // The queue holds every record of the round, so the palette searches all of it.
 const jumpItems = computed(() =>
@@ -274,6 +326,8 @@ const statusCounts = computed(() => projects.currentStatus?.currently ?? null);
 const isPrescreenComplete = computed(() => {
   // Local flag set immediately when the last decision is made — no refresh needed
   if (allDecisionsMade.value) return true;
+  // Stopping when the rule fired ends the round as the end of the queue does.
+  if (isStopped.value) return true;
   return isReviewStepComplete(projects.payloadSteps?.prescreen);
 });
 
@@ -399,9 +453,16 @@ async function loadQueue() {
       const loadedIds = new Set(loaded.map((r) => r.id));
       const records = [...history.filter((r) => !loadedIds.has(r.id)), ...loaded];
       const firstUndecided = records.findIndex((r) => r._decision === 'undecided');
+      const undecidedCount = records.filter((r) => r._decision === 'undecided').length;
+      ranking.value = response.ranking ?? null;
+      // A reviewer who stopped is through with the round, as at the end of
+      // the queue: the completion screen, unless they chose to screen on.
+      isStopped.value =
+        response.ranking?.stopped === true && !screeningOnAfterStop.value && undecidedCount > 0;
+      notScreenedCount.value = isStopped.value ? undecidedCount : 0;
       // Nothing left to decide: an empty queue shows the completion screen.
-      queue.value = firstUndecided === -1 ? [] : records;
-      totalCount.value = records.filter((r) => r._decision === 'undecided').length;
+      queue.value = firstUndecided === -1 || isStopped.value ? [] : records;
+      totalCount.value = undecidedCount;
       currentIndex.value = Math.max(0, firstUndecided);
 
       // Start background enrichment for first batch
@@ -520,6 +581,126 @@ async function enrichSingleRecord(recordId: string) {
   }
 }
 
+// A record the reviewer has seen keeps its place when the ranking changes.
+watch(
+  () => (isEditMode.value ? null : currentRecord.value?.id ?? null),
+  (id) => {
+    if (id) shownIds.add(id);
+  },
+  { immediate: true },
+);
+
+/** Go to a record. In a ranked queue, a record reached by a jump (the map or
+ * the search) is brought forward to where the unseen records start, so that
+ * after it is decided the walkthrough carries on with the best-ranked one. */
+function goToQueueIndex(index: number) {
+  const target = activeQueue.value[index];
+  if (
+    isRanked.value &&
+    !isEditMode.value &&
+    target &&
+    target._decision === 'undecided' &&
+    !shownIds.has(target.id)
+  ) {
+    const firstUnseen = queue.value.findIndex(
+      (r) => r._decision === 'undecided' && !shownIds.has(r.id),
+    );
+    if (firstUnseen !== -1 && firstUnseen < index) {
+      const records = [...queue.value];
+      const [moved] = records.splice(index, 1);
+      records.splice(firstUnseen, 0, moved);
+      queue.value = records;
+      index = firstUnseen;
+    }
+  }
+  goToRecord(index);
+}
+
+function openFindRelevant() {
+  isFindingRelevant.value = true;
+  isJumpOpen.value = true;
+}
+
+watch(isJumpOpen, (open) => {
+  if (!open) isFindingRelevant.value = false;
+});
+
+/** The ranking state as it will be once a first decision lands, so the
+ * stopping progress moves with the click rather than a re-rank later. */
+function applyDecisionToRanking(decision: 'include' | 'exclude') {
+  const state = ranking.value;
+  if (!state) return;
+  const relevant = state.relevant_count + (decision === 'include' ? 1 : 0);
+  const irrelevant = state.irrelevant_count + (decision === 'exclude' ? 1 : 0);
+  const consecutive = decision === 'include' ? 0 : state.stopping.consecutive_irrelevant + 1;
+  ranking.value = {
+    ...state,
+    relevant_count: relevant,
+    irrelevant_count: irrelevant,
+    phase: relevant > 0 && irrelevant > 0 ? 'active' : 'random',
+    // Deciding a record the reviewer had not read undoes a stop.
+    stopped: false,
+    stopping: {
+      ...state.stopping,
+      consecutive_irrelevant: consecutive,
+      fired: consecutive >= state.stopping.n,
+    },
+  };
+}
+
+/** Reorder the records not yet shown by a new ranking. */
+function applyRanking(response: GetPrescreenQueueResponse) {
+  ranking.value = response.ranking ?? null;
+  const current = currentRecord.value;
+  const loaded = new Map(queue.value.map((r) => [r.id, r]));
+  const kept = queue.value.filter((r) => r._decision !== 'undecided' || shownIds.has(r.id));
+  const keptIds = new Set(kept.map((r) => r.id));
+  const ranked: EnrichedRecord[] = [];
+  for (const record of response.records) {
+    if (keptIds.has(record.id) || record.decision) continue;
+    const existing = loaded.get(record.id);
+    if (existing) {
+      existing.rank = record.rank;
+      ranked.push(existing);
+    } else {
+      ranked.push({
+        ...record,
+        _enrichmentStatus: initialEnrichmentStatus(record),
+        _decision: 'undecided',
+      });
+    }
+  }
+  // Anything the response left out stays, after the ranked records.
+  const rankedIds = new Set(ranked.map((r) => r.id));
+  const rest = queue.value.filter((r) => !keptIds.has(r.id) && !rankedIds.has(r.id));
+  queue.value = [...kept, ...ranked, ...rest];
+  if (current) {
+    const index = queue.value.findIndex((r) => r.id === current.id);
+    if (index !== -1) currentIndex.value = index;
+  }
+}
+
+/** Ask for the ranking again once the decisions have landed. A decision made
+ * meanwhile makes this one stale: its own flush asks again. */
+async function rerankQueue(guard: { isCurrent: () => boolean }) {
+  if (!isRanked.value || isEditMode.value || isStopped.value) return;
+  if (pendingWrites > 0 || queue.value.length === 0 || !projects.currentProjectId) return;
+  try {
+    const response = await backend.call('get_prescreen_queue', {
+      project_id: projects.currentProjectId,
+      limit: QUEUE_LIMIT,
+      task_id: managedTask.value?.id,
+      include_decided: true,
+    });
+    if (!guard.isCurrent() || pendingWrites > 0 || isEditMode.value) return;
+    if (queue.value.length === 0 || isStopped.value) return;
+    applyRanking(response);
+  } catch (err) {
+    // The order is a convenience: the walkthrough carries on in the last one.
+    console.error('Re-ranking the prescreen queue failed:', err);
+  }
+}
+
 // Watch for index changes to prefetch next record
 watch(currentIndex, async (newIndex) => {
   // The window moves with the current record: top it up with what came into
@@ -582,6 +763,8 @@ function flushDecision(
         record_id: record.id,
         decision,
         task_id: taskId,
+        // The rank the reviewer was shown, for the screening log.
+        ...(record.rank != null ? { rank: record.rank } : {}),
       });
       if (response.success) {
         lastRemainingCount = response.remaining_count;
@@ -637,11 +820,13 @@ async function makeDecision(decision: 'include' | 'exclude') {
   record._decision = decision === 'include' ? 'included' : 'excluded';
   decisionHistory.value.push({ ...record });
   totalCount.value = Math.max(0, totalCount.value - 1);
+  applyDecisionToRanking(decision);
 
   const flushed = flushDecision(record, decision, guard);
 
   if (nextUndecidedIndex.value !== -1) {
     currentIndex.value = nextUndecidedIndex.value;
+    if (isRanked.value) void flushed.then(() => rerankQueue(guard));
     return;
   }
 
@@ -781,6 +966,8 @@ function flushRevision(
       rollBack(err instanceof Error ? err.message : 'Unknown error');
     }
   });
+  // A revised label changes the model and the stopping rule's count.
+  if (isRanked.value) void run.then(() => rerankQueue(guard));
   decisionChain = run.then(
     () => undefined,
     () => undefined,
@@ -801,6 +988,54 @@ async function exitEditMode() {
   // revisions have landed.
   await decisionChain;
   await projectData.refreshNow();
+  if (isRanked.value) await rerankQueue(projectData.snapshot());
+}
+
+// --- Stopping (ASReview) -----------------------------------------------------
+
+/** Stop screening once the stopping rule fired: what is left unread counts as
+ * not screened. The stop is staged like a decision and saved with them. */
+async function stopScreening() {
+  const taskId = managedTask.value?.id;
+  if (!projects.currentProjectId || !taskId || isStopping.value || isReadOnly.value) return;
+  isStopping.value = true;
+  const guard = projectData.snapshot();
+  try {
+    // The rule is checked against the decisions on disk: let them land.
+    await decisionChain;
+    if (!guard.isCurrent()) return;
+    const response = await backend.call('stop_prescreen', {
+      project_id: projects.currentProjectId,
+      task_id: taskId,
+    });
+    if (!guard.isCurrent()) return;
+    isStopConfirmOpen.value = false;
+    notScreenedCount.value = response.not_screened_count;
+    isStopped.value = true;
+    screeningOnAfterStop.value = false;
+    if (ranking.value) ranking.value = { ...ranking.value, stopped: true };
+    queue.value = [];
+    isRefreshingFinalCounts.value = true;
+    try {
+      await projectData.refreshNow();
+    } finally {
+      isRefreshingFinalCounts.value = false;
+    }
+  } catch (err) {
+    notifications.error(
+      'Could not stop screening',
+      err instanceof Error ? err.message : 'Unknown error',
+    );
+  } finally {
+    isStopping.value = false;
+  }
+}
+
+/** After a stop: show the unread records again. Deciding one undoes the stop. */
+async function screenOn() {
+  screeningOnAfterStop.value = true;
+  isStopped.value = false;
+  await loadQueue();
 }
 
 
@@ -826,6 +1061,11 @@ function resetWalkthroughState(): void {
   allDecisionsMade.value = false;
   isEditMode.value = false;
   editQueue.value = [];
+  ranking.value = null;
+  isStopped.value = false;
+  notScreenedCount.value = 0;
+  screeningOnAfterStop.value = false;
+  shownIds = new Set();
 }
 
 async function arrangeAccessAndLoad(): Promise<void> {
@@ -968,10 +1208,22 @@ onUnmounted(() => {
       <div class="rounded-full bg-green-600/15 p-4 mb-4">
         <CircleCheck class="h-8 w-8 text-green-500" />
       </div>
-      <h3 class="text-lg font-medium mb-1">Prescreening complete</h3>
-      <p class="text-sm text-muted-foreground mb-6">
-        All records have been reviewed.
-      </p>
+      <template v-if="isStopped">
+        <h3 class="text-lg font-medium mb-1" data-testid="prescreen-stopped-title">Screening stopped</h3>
+        <p class="text-sm text-muted-foreground mb-6 max-w-md" data-testid="prescreen-stopped-text">
+          You stopped when the stopping rule fired.
+          {{ notScreenedCount }} record{{ notScreenedCount === 1 ? ' was' : 's were' }} left unread.
+          {{ solo
+            ? 'Finishing the prescreen excludes them as not screened.'
+            : 'They count as excluded unless the other reviewer includes them.' }}
+        </p>
+      </template>
+      <template v-else>
+        <h3 class="text-lg font-medium mb-1">Prescreening complete</h3>
+        <p class="text-sm text-muted-foreground mb-6">
+          All records have been reviewed.
+        </p>
+      </template>
 
       <div
         v-if="isRefreshingFinalCounts"
@@ -1015,6 +1267,18 @@ onUnmounted(() => {
           </span>
           <span class="text-xs text-muted-foreground">Total reviewed</span>
         </div>
+        <template v-if="isStopped">
+          <Separator orientation="vertical" class="h-10" />
+          <div class="flex flex-col items-center gap-1">
+            <span
+              class="text-2xl font-semibold text-muted-foreground"
+              data-testid="prescreen-complete-unread"
+            >
+              {{ notScreenedCount }}
+            </span>
+            <span class="text-xs text-muted-foreground">Not screened</span>
+          </div>
+        </template>
       </div>
 
       <div
@@ -1094,6 +1358,17 @@ onUnmounted(() => {
             <Pencil class="h-4 w-4 mr-1.5" />
             Edit Decisions
           </Button>
+          <Button
+            v-if="isStopped"
+            variant="outline"
+            size="sm"
+            data-testid="prescreen-screen-on-btn"
+            :disabled="isReadOnly || finishing"
+            title="Show the unread records again. Deciding one of them undoes the stop."
+            @click="screenOn"
+          >
+            Screen more records
+          </Button>
         </div>
       </div>
     </div>
@@ -1117,6 +1392,15 @@ onUnmounted(() => {
 
     <!-- Screening interface -->
     <div v-else class="flex-1 flex flex-col min-h-0">
+      <!-- First visit on a machine without the ASReview feature cache -->
+      <div
+        v-if="isLoading && backend.rankingFeatureProgress"
+        class="mb-3 flex items-center gap-2 text-sm text-muted-foreground"
+        data-testid="prescreen-ranking-building"
+      >
+        <Loader2 class="h-4 w-4 animate-spin" />
+        {{ backend.rankingFeatureProgress.message }}…
+      </div>
       <!-- Progress row: queue map, counts and jump in one line. Bars are
            binned, so the node count is bounded by width. -->
       <div class="@container mb-3 flex flex-wrap items-start gap-x-3 gap-y-2">
@@ -1127,7 +1411,7 @@ onUnmounted(() => {
           :decided-count="decidedCount"
           :total-count="overallTotal"
           test-id-prefix="prescreen"
-          @seek="goToRecord"
+          @seek="goToQueueIndex"
         />
         <div class="flex items-center gap-2 shrink-0">
           <Badge
@@ -1178,6 +1462,63 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <!-- ASReview: the order, the random phase and the stopping rule -->
+      <div
+        v-if="isRanked && ranking && !isEditMode && currentRecord"
+        class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-border px-3 py-2 text-xs"
+        data-testid="prescreen-ranking-bar"
+      >
+        <div
+          v-if="isRandomPhase"
+          class="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 flex-1"
+          data-testid="prescreen-random-phase"
+        >
+          <span class="flex items-center gap-1.5 text-muted-foreground">
+            <Shuffle class="h-3.5 w-3.5 shrink-0" />
+            Random order until you have included one record and excluded one. Then
+            ASReview ranks the rest, most likely relevant first.
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            class="h-7 text-xs"
+            data-testid="prescreen-find-relevant-btn"
+            @click="openFindRelevant"
+          >
+            <Search class="h-3.5 w-3.5" />
+            Find a record you know is relevant
+          </Button>
+        </div>
+        <span
+          v-else
+          class="flex items-center gap-1.5 text-muted-foreground min-w-0 flex-1"
+          data-testid="prescreen-ranked-phase"
+        >
+          <Sparkles class="h-3.5 w-3.5 shrink-0" />
+          Ranked by ASReview: the records most likely to be relevant come first.
+        </span>
+        <div v-if="stoppingProgress" class="flex items-center gap-2 shrink-0">
+          <span
+            class="tabular-nums"
+            :class="stoppingProgress.fired ? 'text-foreground font-medium' : 'text-muted-foreground'"
+            data-testid="prescreen-stopping-progress"
+          >
+            {{ Math.min(stoppingProgress.consecutive_irrelevant, stoppingProgress.n) }} of {{ stoppingProgress.n }} irrelevant in a row
+          </span>
+          <Button
+            v-if="canStop"
+            size="sm"
+            class="h-7 text-xs"
+            :disabled="isReadOnly || isStopping"
+            data-testid="prescreen-stop-btn"
+            @click="isStopConfirmOpen = true"
+          >
+            <Hand class="h-3.5 w-3.5" />
+            Stop screening
+          </Button>
+        </div>
+      </div>
+
       <!-- Record Card with side-by-side title + decision and abstract -->
       <RecordCard
         v-if="currentRecord"
@@ -1216,9 +1557,42 @@ onUnmounted(() => {
       v-model:open="isJumpOpen"
       :items="jumpItems"
       :current-index="currentIndex"
+      :placeholder="isFindingRelevant ? 'Search for a record you know is relevant: title, author, year or ID...' : undefined"
       test-id-prefix="prescreen"
-      @jump="goToRecord"
+      @jump="goToQueueIndex"
     />
+
+    <Dialog v-model:open="isStopConfirmOpen">
+      <DialogContent class="sm:max-w-[440px]" data-testid="prescreen-stop-dialog">
+        <DialogHeader>
+          <DialogTitle>Stop screening?</DialogTitle>
+          <DialogDescription data-testid="prescreen-stop-description">
+            {{ totalCount }} record{{ totalCount === 1 ? '' : 's' }} stay unread.
+            {{ solo
+              ? 'When you finish the prescreen, they are excluded as not screened (ASReview stopping rule).'
+              : 'At reconciliation they count as excluded, unless the other reviewer includes them: then the record is a conflict for you to resolve.' }}
+            You can still screen on later: deciding one of them undoes the stop.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button
+            variant="ghost"
+            :disabled="isStopping"
+            @click="isStopConfirmOpen = false"
+          >
+            Keep screening
+          </Button>
+          <Button
+            :disabled="isStopping"
+            data-testid="prescreen-stop-confirm"
+            @click="stopScreening"
+          >
+            <Loader2 v-if="isStopping" class="h-4 w-4 mr-1.5 animate-spin" />
+            Stop screening
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     </template>
   </div>
 </template>
