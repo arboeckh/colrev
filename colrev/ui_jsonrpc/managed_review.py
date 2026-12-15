@@ -26,6 +26,7 @@ from typing import Optional
 import colrev.loader.bib
 import colrev.record.record
 import colrev.review_manager
+from colrev.ui_jsonrpc import prescreen_ranking
 from colrev.ui_jsonrpc.errors import InvalidStateError
 from colrev.constants import Fields
 from colrev.constants import OperationsType
@@ -490,7 +491,19 @@ class ManagedReviewService:
             "issues": issues,
             "ready": len(issues) == 0,
             "tracking": tracking,
+            # The project's default for how a prescreen task orders its queue.
+            "prescreen_settings": (
+                self._prescreen_default(manifest=manifest)
+                if kind == "prescreen"
+                else None
+            ),
         }
+
+    @staticmethod
+    def _prescreen_default(*, manifest: Dict[str, Any]) -> Dict[str, Any]:
+        return prescreen_ranking.normalize_settings(
+            manifest.get("app_settings", {}).get("prescreen")
+        )
 
     def _count_reviewer_decisions(
         self, *, task: Dict[str, Any], branch_ref: str
@@ -623,9 +636,20 @@ class ManagedReviewService:
         }
 
     def create_task(
-        self, *, kind: str, reviewer_logins: list[str], created_by: str
+        self,
+        *,
+        kind: str,
+        reviewer_logins: list[str],
+        created_by: str,
+        prescreen: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Create a new managed-review task and persist it in the manifest."""
+        """Create a new managed-review task and persist it in the manifest.
+
+        ``prescreen`` (prescreen tasks only) says how the queue is ordered.
+        When given, it also becomes the project default
+        (``app_settings.prescreen``); when omitted, the default applies. The
+        task keeps a frozen copy, so a running task never changes its ranking.
+        """
 
         if kind not in SUPPORTED_KINDS:
             raise ValueError(f"Unsupported managed review kind: {kind}")
@@ -637,6 +661,8 @@ class ManagedReviewService:
             raise ValueError("One or two reviewer logins are required.")
         if len(set(reviewer_logins)) != len(reviewer_logins):
             raise ValueError("Reviewer logins must be unique.")
+        if prescreen is not None and kind != "prescreen":
+            raise ValueError("Ranking settings apply to prescreen tasks only.")
 
         readiness = self.get_task_readiness(kind=kind)
         if not readiness["ready"]:
@@ -644,6 +670,18 @@ class ManagedReviewService:
 
         git_repo = self.review_manager.dataset.git_repo.repo
         manifest = self.load_manifest()
+        prescreen_settings: Optional[Dict[str, Any]] = None
+        if kind == "prescreen":
+            if prescreen is not None:
+                prescreen_settings = prescreen_ranking.normalize_settings(prescreen)
+                manifest["app_settings"]["prescreen"] = prescreen_settings
+            else:
+                prescreen_settings = self._prescreen_default(manifest=manifest)
+            # Fails before anything is written when asreview is missing.
+            prescreen_settings = prescreen_ranking.task_settings(
+                prescreen_settings,
+                reviewer_roles=list(REVIEWER_ROLES[: len(reviewer_logins)]),
+            )
         task_id = (
             f"{kind}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
         )
@@ -679,6 +717,7 @@ class ManagedReviewService:
             kind=kind, record_ids=readiness["eligible_record_ids"]
         )
 
+        base_commit = git_repo.head.commit.hexsha
         task = {
             "id": task_id,
             "kind": kind,
@@ -689,7 +728,7 @@ class ManagedReviewService:
             ),
             "state": "active",
             "base_branch": "dev",
-            "base_commit": git_repo.head.commit.hexsha,
+            "base_commit": base_commit,
             "eligible_state": readiness["eligible_state"],
             "record_ids": readiness["eligible_record_ids"],
             "reviewers": reviewers,
@@ -702,6 +741,17 @@ class ManagedReviewService:
             # retired (see `_snapshot_reviewer_completion`).
             "final_reviewer_counts": {},
         }
+        if prescreen_settings is not None:
+            task["prescreen"] = prescreen_settings
+        if prescreen_ranking.task_ranks_with_asreview(task):
+            # Built now, after the enrichment (the features read the
+            # abstracts) and before the reviewers' first visit. The records
+            # are those of the base commit, which is HEAD here.
+            prescreen_ranking.ensure_features(
+                review_manager=self.review_manager,
+                task=task,
+                records=self.review_manager.dataset.load_records_dict() or {},
+            )
         manifest["managed_tasks"].append(task)
         self.save_manifest(manifest=manifest, add_to_git=True)
         self.review_manager.create_commit(

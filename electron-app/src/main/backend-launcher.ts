@@ -69,6 +69,10 @@ export function resolveBackendLaunch(input: BackendLaunchInput): BackendLaunchSp
     env.PATH = `${bundleBinDir}${path.delimiter}${env.PATH ?? input.env.PATH ?? ''}`;
   }
 
+  // Per-machine caches the backend keeps outside the project (the prescreen
+  // ranker's ASReview features: colrev/ui_jsonrpc/prescreen_ranking.py).
+  env.COLREV_APP_CACHE_DIR = path.join(input.userDataDir, 'cache');
+
   if (input.env.COLREV_E2E_PINNED_DATES === '1') {
     const pinnedDate = '2025-01-01T00:00:00+00:00';
     env.GIT_AUTHOR_DATE = pinnedDate;

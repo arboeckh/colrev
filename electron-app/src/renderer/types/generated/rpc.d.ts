@@ -307,6 +307,7 @@ export interface PrescreenQueueRecord {
   journal?: string | null;
   prescreen_exclusion?: string | null;
   pubmedid?: string | null;
+  rank?: number | null;
   title?: string;
   year?: string;
   [k: string]: unknown;
@@ -339,6 +340,7 @@ export interface ManagedReviewTask {
   id: string;
   kind: "prescreen" | "screen";
   mode: string;
+  prescreen?: PrescreenTaskSettings | null;
   reconciliation_summary?: ManagedReviewReconciliationSummary | null;
   record_count: number;
   record_ids: string[];
@@ -346,6 +348,27 @@ export interface ManagedReviewTask {
   reviewers: ManagedReviewReviewer[];
   state: "active" | "completed" | "aborted";
   [k: string]: unknown;
+}
+/**
+ * The settings frozen into a task at launch.
+ */
+
+export interface PrescreenTaskSettings {
+  asreview_version?: string | null;
+  model?: "elas_u5";
+  ranking?: "dataset_order" | "asreview";
+  seeds?: {
+    [k: string]: number;
+  };
+  stopping?: PrescreenStoppingRule;
+}
+/**
+ * When the reviewer may stop: after ``n`` irrelevant labels in a row.
+ */
+
+export interface PrescreenStoppingRule {
+  n?: number;
+  rule?: "n_consecutive_irrelevant";
 }
 
 export interface ManagedReviewReconciliationSummary {
@@ -431,10 +454,23 @@ export interface CreateManagedReviewTaskRequest {
   base_path?: string | null;
   created_by?: string;
   kind: "prescreen" | "screen";
+  prescreen?: PrescreenSettings | null;
   project_id: string;
   reviewer_logins: string[];
   verbose?: boolean;
 }
+/**
+ * How a prescreen task orders its queue (``app_settings.prescreen``).
+ */
+
+export interface PrescreenSettings {
+  model?: "elas_u5";
+  ranking?: "dataset_order" | "asreview";
+  stopping?: PrescreenStoppingRule;
+}
+/**
+ * When the reviewer may stop: after ``n`` irrelevant labels in a row.
+ */
 
 export interface CreateManagedReviewTaskResponse {
   enriched_count: number;
@@ -763,12 +799,16 @@ export interface GetManagedReviewTaskReadinessResponse {
   eligible_state: string;
   issues: string[];
   kind: "prescreen" | "screen";
+  prescreen_settings?: PrescreenSettings | null;
   project_id: string;
   ready: boolean;
   success?: true;
   tracking: ManagedReviewTracking;
   [k: string]: unknown;
 }
+/**
+ * How a prescreen task orders its queue (``app_settings.prescreen``).
+ */
 
 export interface ManagedReviewTracking {
   ahead: number;
@@ -830,10 +870,30 @@ export interface GetPrescreenQueueRequest {
 
 export interface GetPrescreenQueueResponse {
   project_id: string;
+  ranking?: PrescreenRankingState | null;
   records: PrescreenQueueRecord[];
   success?: true;
   total_count: number;
   [k: string]: unknown;
+}
+/**
+ * The state of the reviewer's model, for a task ranked with ASReview.
+ */
+
+export interface PrescreenRankingState {
+  irrelevant_count: number;
+  method: "asreview";
+  model: string;
+  phase: "random" | "active";
+  relevant_count: number;
+  stopping: PrescreenStoppingProgress;
+}
+
+export interface PrescreenStoppingProgress {
+  consecutive_irrelevant: number;
+  fired: boolean;
+  n: number;
+  rule: "n_consecutive_irrelevant";
 }
 
 export interface GetReconciliationPreviewRequest {
@@ -1449,6 +1509,7 @@ export interface PrescreenRecordRequest {
   base_path?: string | null;
   decision: "include" | "exclude";
   project_id: string;
+  rank?: number | null;
   record_id: string;
   task_id?: string | null;
   verbose?: boolean;

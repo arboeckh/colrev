@@ -25,6 +25,7 @@ from colrev.constants import Fields
 from colrev.constants import OperationsType
 from colrev.constants import RecordState
 from colrev.constants import SearchType
+from colrev.ui_jsonrpc import prescreen_ranking
 from colrev.ui_jsonrpc.errors import InvalidStateError
 from colrev.ui_jsonrpc.framework_handlers import _managed_review_utils as managed_review_utils
 from colrev.ui_jsonrpc.framework import BaseHandler
@@ -61,7 +62,9 @@ class GetPrescreenQueueRequest(ProjectScopedRequest):
     # True returns the records that already carry a prescreen decision
     # (for editing them) instead of the ones still awaiting one.
     decided: bool = False
-    # True returns both, in dataset order: the whole round, for the queue map.
+    # True returns both: the whole round, for the queue map. In dataset
+    # order, or, for a task ranked with ASReview, the decided records in
+    # decision order and then the undecided ones in ranked order.
     include_decided: bool = False
 
 
@@ -86,17 +89,52 @@ class PrescreenQueueRecord(BaseModel):
     # preparation or a prescreen package), e.g. "excluded in manual
     # preparation". Such an exclusion cannot be flipped to included here.
     prescreen_exclusion: Optional[str] = None
+    # ASReview tasks only: the undecided record's 1-based position in the
+    # ranking. Pass it back with the decision (``prescreen_record.rank``).
+    rank: Optional[int] = None
+
+
+class PrescreenStoppingProgress(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rule: Literal["n_consecutive_irrelevant"]
+    n: int
+    # Irrelevant labels in a row at the end of the reviewer's decisions.
+    consecutive_irrelevant: int
+    # The rule has fired: consecutive_irrelevant >= n.
+    fired: bool
+
+
+class PrescreenRankingState(BaseModel):
+    """The state of the reviewer's model, for a task ranked with ASReview."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    method: Literal["asreview"]
+    model: str
+    # "random" until the reviewer has an include and an exclude (the model
+    # cannot train before that), then "active".
+    phase: Literal["random", "active"]
+    relevant_count: int
+    irrelevant_count: int
+    stopping: PrescreenStoppingProgress
 
 
 class GetPrescreenQueueResponse(ProjectResponse):
     total_count: int
     records: List[PrescreenQueueRecord]
+    # Set only for a task ranked with ASReview.
+    ranking: Optional[PrescreenRankingState] = None
 
 
 class PrescreenRecordRequest(ProjectScopedRequest):
     record_id: str
     decision: Decision
     task_id: Optional[str] = None
+    # ASReview tasks: the rank the record had in the queue the reviewer was
+    # shown (``PrescreenQueueRecord.rank``), for the screening log. Omitted,
+    # the rank in the ranking last served is logged.
+    rank: Optional[int] = None
 
 
 class PrescreenedRecord(BaseModel):
@@ -208,12 +246,13 @@ class PrescreenHandler(BaseHandler):
             stage="prescreen",
             record_id=req.record_id,
         )
-        task_record_ids = managed_review_utils.task_record_ids(
+        task = managed_review_utils.reviewer_task(
             review_manager=self.review_manager,
             task_id=req.task_id,
             stage="prescreen",
         )
-        prescreen_op = self.op(OperationsType.prescreen, notify=True)
+        task_record_ids = set(task["record_ids"]) if task is not None else None
+        prescreen_op = self._decision_op()
 
         records_dict = self.review_manager.dataset.load_records_dict() or {}
         if req.record_id not in records_dict:
@@ -249,11 +288,17 @@ class PrescreenHandler(BaseHandler):
             )
 
         if not already_decided:
+            log_entries = self._log_entries(
+                task=task,
+                records_dict=records_dict,
+                changes=[(req.record_id, req.decision, req.rank)],
+            )
             record = colrev.record.record.Record(record_dict)
             prescreen_op.prescreen(
                 record=record,
                 prescreen_inclusion=(req.decision == "include"),
             )
+            self._append_log(task=task, entries=log_entries)
 
         remaining_count = sum(
             1
@@ -300,24 +345,29 @@ class PrescreenHandler(BaseHandler):
 
     # -- get_prescreen_queue -------------------------------------------------
 
+    # Slow class: for a task ranked with ASReview, the first call on a
+    # machine builds the task's features (seconds to a minute, with progress
+    # events). Later calls cost a fit and a rank (well under a second).
     @rpc_method(
         name="get_prescreen_queue",
         request=GetPrescreenQueueRequest,
         response=GetPrescreenQueueResponse,
         operation_type=OperationsType.prescreen,
-        timeout_class="fast",
     )
     def get_prescreen_queue(
         self, req: GetPrescreenQueueRequest
     ) -> GetPrescreenQueueResponse:
         assert self.review_manager is not None
-        task_record_ids = managed_review_utils.task_record_ids(
+        task = managed_review_utils.reviewer_task(
             review_manager=self.review_manager,
             task_id=req.task_id,
             stage="prescreen",
         )
+        task_record_ids = set(task["record_ids"]) if task is not None else None
         self.op(OperationsType.prescreen, notify=False)
         records_dict = self.review_manager.dataset.load_records_dict() or {}
+        if prescreen_ranking.task_ranks_with_asreview(task):
+            return self._ranked_queue(req, task, records_dict)
         decided_states = {
             RecordState.rev_prescreen_included,
             RecordState.rev_prescreen_excluded,
@@ -370,8 +420,12 @@ class PrescreenHandler(BaseHandler):
         if not req.changes:
             raise ValueError("changes parameter is required and must be a non-empty list")
 
-        prescreen_op = self.op(OperationsType.prescreen, notify=True)
+        prescreen_op = self._decision_op()
         records_dict = self.review_manager.dataset.load_records_dict() or {}
+        task = managed_review_utils.active_task_of_current_branch(
+            review_manager=self.review_manager, stage="prescreen"
+        )
+        log_entries: List[dict] = []
 
         valid_states = {
             RecordState.rev_prescreen_included,
@@ -410,11 +464,18 @@ class PrescreenHandler(BaseHandler):
                         SkippedChange(record_id=change.record_id, reason=locked_reason)
                     )
                     continue
+            log_entries += self._log_entries(
+                task=task,
+                records_dict=records_dict,
+                changes=[(change.record_id, change.decision, None)],
+            )
             record = colrev.record.record.Record(record_dict)
             prescreen_op.prescreen(
                 record=record, prescreen_inclusion=(change.decision == "include")
             )
             updated_ids.append(change.record_id)
+
+        self._append_log(task=task, entries=log_entries)
 
         msg = f"Updated {len(updated_ids)} record(s)"
         if skipped:
@@ -570,6 +631,136 @@ class PrescreenHandler(BaseHandler):
         )
 
     # -- helpers --------------------------------------------------------------
+
+    def _decision_op(self) -> Any:
+        """The prescreen operation for a per-record decision.
+
+        The engine's manual-decision precondition (``colrev/PATCHES.md``)
+        allows only ``data/records.bib`` to be dirty. A task ranked with
+        ASReview also stages its screening log with each decision, so this
+        runs the same check with ``data/prescreen/`` allowed too.
+        """
+        assert self.review_manager is not None
+        op = self.op(OperationsType.prescreen, notify=False)
+        if not self.review_manager.force_mode:
+            op._require_clean_repo_general(  # pylint: disable=protected-access
+                ignored_files=[
+                    self.review_manager.paths.RECORDS_FILE_GIT,
+                    prescreen_ranking.SCREENING_LOG_DIR,
+                ]
+            )
+            op._check_model_precondition()  # pylint: disable=protected-access
+        return op
+
+    def _log_entries(
+        self,
+        *,
+        task: Optional[dict],
+        records_dict: dict,
+        changes: List[tuple],
+    ) -> List[dict]:
+        """Screening-log lines for decisions about to be made (ASReview only).
+
+        ``records_dict`` is the state before the decisions: the phase logged
+        is the one the reviewer screened in.
+        """
+        if not prescreen_ranking.task_ranks_with_asreview(task):
+            return []
+        assert self.review_manager is not None and task is not None
+        reviewer = prescreen_ranking.current_reviewer(
+            task, branch=managed_review_utils.current_branch(self.review_manager)
+        )
+        if reviewer is None:
+            return []
+        labels = prescreen_ranking.labels_of(records_dict, list(task["record_ids"]))
+        entries = []
+        for record_id, decision, rank in changes:
+            if record_id not in labels and rank is None:
+                rank = prescreen_ranking.last_served_rank(
+                    project_path=self.review_manager.path,
+                    task_id=task["id"],
+                    login=reviewer.login,
+                    record_id=record_id,
+                )
+            others = {rid: label for rid, label in labels.items() if rid != record_id}
+            entries.append(
+                prescreen_ranking.log_entry(
+                    record_id=record_id,
+                    label=prescreen_ranking.label_for(decision),
+                    rank=rank,
+                    phase=prescreen_ranking.phase_of(others),
+                )
+            )
+            labels[record_id] = prescreen_ranking.label_for(decision)
+        return entries
+
+    def _append_log(self, *, task: Optional[dict], entries: List[dict]) -> None:
+        if not entries:
+            return
+        assert self.review_manager is not None and task is not None
+        reviewer = prescreen_ranking.current_reviewer(
+            task, branch=managed_review_utils.current_branch(self.review_manager)
+        )
+        assert reviewer is not None
+        prescreen_ranking.append_log(
+            review_manager=self.review_manager,
+            task_id=task["id"],
+            login=reviewer.login,
+            entries=entries,
+        )
+
+    def _ranked_queue(
+        self, req: GetPrescreenQueueRequest, task: dict, records_dict: dict
+    ) -> GetPrescreenQueueResponse:
+        """The queue of a task ranked with ASReview (see get_prescreen_queue)."""
+        assert self.review_manager is not None
+        reviewer = prescreen_ranking.current_reviewer(
+            task, branch=managed_review_utils.current_branch(self.review_manager)
+        )
+        assert reviewer is not None  # reviewer_task checked the branch
+        queue = prescreen_ranking.rank_queue(
+            review_manager=self.review_manager,
+            task=task,
+            reviewer=reviewer,
+            records=records_dict,
+        )
+        if req.decided:
+            ordered = list(queue.decided)
+        elif req.include_decided:
+            ordered = queue.decided + queue.undecided
+        else:
+            ordered = list(queue.undecided)
+        ranks = {rid: i for i, rid in enumerate(queue.undecided, start=1)}
+
+        formatted = []
+        for rid in ordered[: req.limit]:
+            payload = _format_queue_record(records_dict[rid])
+            if rid in queue.labels:
+                payload["decision"] = "include" if queue.labels[rid] else "exclude"
+            else:
+                payload["rank"] = ranks[rid]
+            formatted.append(PrescreenQueueRecord(**payload))
+
+        stopping = queue.settings["stopping"]
+        relevant = sum(queue.labels.values())
+        return GetPrescreenQueueResponse(
+            project_id=req.project_id,
+            total_count=len(ordered),
+            records=formatted,
+            ranking=PrescreenRankingState(
+                method="asreview",
+                model=queue.settings["model"],
+                phase=queue.phase,
+                relevant_count=relevant,
+                irrelevant_count=len(queue.labels) - relevant,
+                stopping=PrescreenStoppingProgress(
+                    rule=stopping["rule"],
+                    n=int(stopping["n"]),
+                    consecutive_irrelevant=queue.consecutive_irrelevant,
+                    fired=queue.stopping_fired,
+                ),
+            ),
+        )
 
     def _get_crossref_source(self):
         try:
