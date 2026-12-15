@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from typing import Dict
+from typing import List
 from typing import Optional
 
 import colrev.loader.bib
@@ -119,6 +120,63 @@ class _StringBibLoader(colrev.loader.bib.BIBLoader):
 _STATUS_CACHE_SIZE = 32
 _status_cache: "OrderedDict[str, Dict[str, str]]" = OrderedDict()
 _status_cache_lock = threading.Lock()
+
+
+def prescreen_automation_report(
+    *, audits: List[Dict[str, Any]], record_statuses: Dict[str, str]
+) -> Dict[str, Any]:
+    """How many prescreen exclusions nobody made (PRISMA "automation tools").
+
+    A record counts when the latest prescreen reconciliation that resolved it
+    excluded it as "not screened" (the reviewers stopped under ASReview's
+    stopping rule before reading it, ``exclusion_source``) and it is still
+    excluded at prescreen: a record a person later included no longer counts.
+    ``record_statuses`` maps record id to its current status name.
+
+    ``excluded_count`` is every record excluded at prescreen now, whoever
+    excluded it, so the rest (``excluded_count - not_screened_count``) came
+    from a decision. The methods name what ranked and stopped each round
+    whose exclusions count, with that round's share.
+    """
+
+    # The latest prescreen audit row of each record, with its round's
+    # ranking settings. Audits written before ``exclusion_source`` existed
+    # lack the key: no exclusion of theirs is "not screened".
+    latest: Dict[str, tuple[Optional[str], Dict[str, Any]]] = {}
+    for entry in audits:
+        if entry.get("kind") != "prescreen":
+            continue
+        settings = entry.get("prescreen") or {}
+        for row in entry.get("records", []):
+            latest[row["record_id"]] = (row.get("exclusion_source"), settings)
+
+    excluded = RecordState.rev_prescreen_excluded.name
+    methods: Dict[tuple, Dict[str, Any]] = {}
+    not_screened_count = 0
+    for record_id, (source, settings) in latest.items():
+        if source != EXCLUSION_NOT_SCREENED:
+            continue
+        if record_statuses.get(record_id) != excluded:
+            continue
+        not_screened_count += 1
+        stopping = settings.get("stopping") or {}
+        method = {
+            "asreview_version": settings.get("asreview_version"),
+            "model": settings.get("model"),
+            "stopping_rule": stopping.get("rule"),
+            "stopping_n": stopping.get("n"),
+        }
+        key = tuple(method.values())
+        methods.setdefault(key, {**method, "not_screened_count": 0})
+        methods[key]["not_screened_count"] += 1
+
+    return {
+        "excluded_count": sum(
+            1 for status in record_statuses.values() if status == excluded
+        ),
+        "not_screened_count": not_screened_count,
+        "methods": list(methods.values()),
+    }
 
 
 @dataclass
@@ -1512,4 +1570,23 @@ class ManagedReviewService:
             "success": True,
             "filename": filename,
             "content": output.getvalue(),
+        }
+
+    def get_prescreen_automation_report(self) -> Dict[str, Any]:
+        """The prescreen exclusions nobody made, from the reconciliation audit."""
+
+        manifest = self.load_manifest()
+        # The working tree, so decisions not saved yet count as they stand.
+        records = self._load_records_from_ref(
+            ref=None, kind="prescreen", header_only=True
+        )
+        return {
+            "success": True,
+            **prescreen_automation_report(
+                audits=manifest["reconciliation_audit"],
+                record_statuses={
+                    record_id: self._normalize_status(record.get(Fields.STATUS))
+                    for record_id, record in records.items()
+                },
+            ),
         }

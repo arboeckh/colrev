@@ -47,7 +47,9 @@ import { useReadOnly } from '@/composables/useReadOnly';
 import { useReconcileGate } from '@/composables/useReconcileGate';
 import { useWalkthroughNavigation } from '@/composables/useWalkthroughNavigation';
 import { useProjectDataStore } from '@/stores/projectData';
+import { describeAutomationMethod } from '@/lib/prescreenAutomation';
 import type {
+  GetPrescreenAutomationReportResponse,
   GetPrescreenQueueResponse,
   PrescreenQueueRecord,
   PrescreenRankingState,
@@ -328,6 +330,42 @@ const isPrescreenComplete = computed(() => {
   if (isStopped.value) return true;
   return isReviewStepComplete(projects.payloadSteps?.prescreen);
 });
+
+const showCompletion = computed(
+  () => !isEditMode.value && !isLoading.value && queue.value.length === 0 && isPrescreenComplete.value,
+);
+
+// The prescreen exclusions nobody made: records left unread when the
+// reviewers stopped under ASReview's stopping rule. PRISMA 2020 reports them
+// apart ("records marked as ineligible by automation tools").
+const automationReport = ref<GetPrescreenAutomationReportResponse | null>(null);
+const automationMethods = computed(
+  () => automationReport.value?.methods?.map(describeAutomationMethod) ?? [],
+);
+
+async function loadAutomationReport() {
+  if (!projects.currentProjectId || !backend.isRunning) return;
+  const guard = projectData.snapshot();
+  try {
+    const response = await backend.call('get_prescreen_automation_report', {
+      project_id: projects.currentProjectId,
+    });
+    if (guard.isCurrent()) automationReport.value = response;
+  } catch {
+    // A detail of the counts: without it the page shows them as before.
+    if (guard.isCurrent()) automationReport.value = null;
+  }
+}
+
+// Read again whenever the counts change: a revised decision can take a
+// record out of the "not screened" exclusions.
+watch(
+  [showCompletion, () => statusCounts.value?.rev_prescreen_excluded],
+  ([show]) => {
+    if (show) void loadAutomationReport();
+  },
+  { immediate: true },
+);
 
 // Check if current record is ready to display (has abstract or enrichment complete/failed)
 const isCurrentRecordReady = computed(() => {
@@ -1163,7 +1201,7 @@ onUnmounted(() => {
 
     <!-- Completion state -->
     <div
-      v-else-if="!isEditMode && !isLoading && queue.length === 0 && isPrescreenComplete"
+      v-else-if="showCompletion"
       class="flex-1 flex flex-col items-center justify-center text-center"
       data-testid="prescreen-complete"
     >
@@ -1234,13 +1272,38 @@ onUnmounted(() => {
           <div class="flex flex-col items-center gap-1">
             <span
               class="text-2xl font-semibold text-muted-foreground"
-              data-testid="prescreen-complete-not-screened"
+              data-testid="prescreen-complete-unread"
             >
               {{ notScreenedCount }}
             </span>
             <span class="text-xs text-muted-foreground">Not screened</span>
           </div>
         </template>
+      </div>
+
+      <div
+        v-if="!isRefreshingFinalCounts && automationReport && automationReport.not_screened_count > 0"
+        class="mt-5 max-w-md space-y-1.5 text-xs text-muted-foreground"
+        data-testid="prescreen-complete-not-screened"
+      >
+        <p>
+          Of the {{ automationReport.excluded_count }} excluded,
+          <span class="text-foreground font-medium" data-testid="prescreen-complete-not-screened-count">{{
+            automationReport.not_screened_count
+          }}</span>
+          {{ automationReport.not_screened_count === 1 ? 'was' : 'were' }} never screened: the
+          reviewers stopped under ASReview's stopping rule before reading
+          {{ automationReport.not_screened_count === 1 ? 'it' : 'them' }}. The other
+          <span data-testid="prescreen-complete-decided-count">{{
+            automationReport.excluded_count - automationReport.not_screened_count
+          }}</span>
+          {{ automationReport.excluded_count - automationReport.not_screened_count === 1 ? 'was' : 'were' }}
+          excluded by a decision.
+        </p>
+        <p data-testid="prescreen-complete-automation-method">
+          Report the never-screened records in PRISMA as marked ineligible by automation tools.
+          Method: {{ automationMethods.join('; ') }}.
+        </p>
       </div>
 
       <p

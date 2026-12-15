@@ -406,6 +406,13 @@ PRISMA 2020 has a box for "records marked as ineligible by automation tools". Th
 "not screened" exclusions comes from the reconciliation audit. Whether and where the app shows
 it (the Approve page, a PRISMA export) is a follow-up. It does not block the prescreen work.
 
+Done: `get_prescreen_automation_report` counts the records whose latest prescreen audit row has
+`exclusion_source: "not_screened"` and that are still `rev_prescreen_excluded` (a record a person
+included later no longer counts), with the method of each round that contributed. The Prescreen
+page's completion view, which already shows the included and excluded counts, shows it under them
+with the method: "ASReview <version>, <model>, stopped after <n> irrelevant in a row". Neither the
+Approve page nor the Data page shows prescreen counts, and colrev's own PRISMA package is not changed.
+
 ### 6.10 Bundling
 
 How the bundle works today:

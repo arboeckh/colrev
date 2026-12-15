@@ -307,6 +307,31 @@ class ExportReconciliationAuditResponse(ProjectResponse):
     content: str
 
 
+class GetPrescreenAutomationReportRequest(ProjectScopedRequest):
+    pass
+
+
+class PrescreenAutomationMethod(_ServiceModel):
+    """What ranked and stopped the rounds whose "not screened" exclusions count."""
+
+    asreview_version: Optional[str] = None
+    model: Optional[str] = None
+    stopping_rule: Optional[Literal["n_consecutive_irrelevant"]] = None
+    #: Irrelevant records in a row after which the reviewers could stop.
+    stopping_n: Optional[int] = None
+    not_screened_count: int
+
+
+class GetPrescreenAutomationReportResponse(ProjectResponse):
+    #: Every record excluded at prescreen now, whoever excluded it.
+    excluded_count: int
+    #: Of those, the records nobody screened: the reviewers stopped under
+    #: ASReview's stopping rule before reading them (PRISMA 2020: "records
+    #: marked as ineligible by automation tools").
+    not_screened_count: int
+    methods: List[PrescreenAutomationMethod] = []
+
+
 # ---------------------------------------------------------------------------
 # Handler
 # ---------------------------------------------------------------------------
@@ -479,3 +504,16 @@ class ManagedReviewHandler(BaseHandler):
                 export_format=req.format,
             ),
         )
+
+    # -- get_prescreen_automation_report ------------------------------------
+
+    @rpc_method(
+        name="get_prescreen_automation_report",
+        request=GetPrescreenAutomationReportRequest,
+        response=GetPrescreenAutomationReportResponse,
+        timeout_class="fast",
+    )
+    def get_prescreen_automation_report(
+        self, req: GetPrescreenAutomationReportRequest
+    ) -> GetPrescreenAutomationReportResponse:
+        return self._wrap(req, self._service().get_prescreen_automation_report())

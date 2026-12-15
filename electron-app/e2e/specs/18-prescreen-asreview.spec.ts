@@ -163,7 +163,7 @@ async function screenUntilStopped(
   await expect(window.locator('[data-testid="prescreen-stopped-title"]')).toHaveText(
     'Screening stopped',
   );
-  await expect(window.locator('[data-testid="prescreen-complete-not-screened"]')).toHaveText(
+  await expect(window.locator('[data-testid="prescreen-complete-unread"]')).toHaveText(
     String(remaining),
   );
   return { decided, notScreened: remaining };

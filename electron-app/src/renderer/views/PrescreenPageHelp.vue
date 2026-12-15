@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { Workflow, Rocket, Eye, GitMerge, ArrowRight, Sparkles, Hand } from 'lucide-vue-next';
+import {
+  Workflow,
+  Rocket,
+  Eye,
+  GitMerge,
+  ArrowRight,
+  ClipboardList,
+  Sparkles,
+  Hand,
+} from 'lucide-vue-next';
 import HelpDrawer from '@/components/layout/HelpDrawer.vue';
 import HelpSection from '@/components/layout/HelpSection.vue';
 </script>
@@ -91,6 +100,18 @@ import HelpSection from '@/components/layout/HelpSection.vue';
         through agreements and conflicts. CoLRev auto-resolves matching decisions
         and asks you to decide on disagreements. After reconciliation is applied,
         export an audit trail if needed.
+      </HelpSection>
+
+      <HelpSection :icon="ClipboardList" title="Records nobody screened">
+        A prescreen ranked with ASReview can stop early: once a reviewer has marked
+        the set number of records irrelevant in a row, the rest of their queue is
+        left unread. At reconciliation such a record is excluded as
+        <span class="text-ink-800 font-medium">not screened</span>, unless the other
+        reviewer included it. When the prescreen is complete, the page counts these
+        exclusions apart from the ones a person decided, and names the method, for
+        example "ASReview 3.1.2, elas_u5, stopped after 50 irrelevant in a row". In a
+        PRISMA 2020 flow diagram they are the records marked ineligible by automation
+        tools. A record you include later no longer counts.
       </HelpSection>
 
       <HelpSection :icon="ArrowRight" title="Moving forward">

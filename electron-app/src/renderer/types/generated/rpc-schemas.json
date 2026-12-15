@@ -4673,6 +4673,146 @@
       "timeout_class": "slow",
       "writes": false
     },
+    "get_prescreen_automation_report": {
+      "request": {
+        "additionalProperties": false,
+        "properties": {
+          "base_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Path"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "verbose": {
+            "default": false,
+            "title": "Verbose",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "title": "GetPrescreenAutomationReportRequest",
+        "type": "object"
+      },
+      "requires_project": true,
+      "response": {
+        "$defs": {
+          "PrescreenAutomationMethod": {
+            "additionalProperties": true,
+            "description": "What ranked and stopped the rounds whose \"not screened\" exclusions count.",
+            "properties": {
+              "asreview_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Asreview Version"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Model"
+              },
+              "not_screened_count": {
+                "title": "Not Screened Count",
+                "type": "integer"
+              },
+              "stopping_n": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Stopping N"
+              },
+              "stopping_rule": {
+                "anyOf": [
+                  {
+                    "const": "n_consecutive_irrelevant",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Stopping Rule"
+              }
+            },
+            "required": [
+              "not_screened_count"
+            ],
+            "title": "PrescreenAutomationMethod",
+            "type": "object"
+          }
+        },
+        "additionalProperties": true,
+        "properties": {
+          "excluded_count": {
+            "title": "Excluded Count",
+            "type": "integer"
+          },
+          "methods": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/PrescreenAutomationMethod"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "not_screened_count": {
+            "title": "Not Screened Count",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "excluded_count",
+          "not_screened_count"
+        ],
+        "title": "GetPrescreenAutomationReportResponse",
+        "type": "object"
+      },
+      "timeout_class": "fast",
+      "writes": false
+    },
     "get_prescreen_queue": {
       "request": {
         "additionalProperties": false,

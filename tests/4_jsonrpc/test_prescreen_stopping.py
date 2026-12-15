@@ -539,6 +539,18 @@ class TestPrescreenStopping:
                 for record_id in ("R02", "R05", "R10")
             ],
         )
+        method = {
+            "asreview_version": prescreen_ranking.asreview_version(),
+            "model": "elas_u5",
+            "stopping_rule": "n_consecutive_irrelevant",
+            "stopping_n": 3,
+        }
+        report = self._rpc("get_prescreen_automation_report")
+        # R03, R04, R06, R07, R08 (both excluded), R05 (siding with Bob, who
+        # never read it) and R09, R11, R12 (nobody read them).
+        assert report["excluded_count"] == 9
+        assert report["not_screened_count"] == 3
+        assert report["methods"] == [{**method, "not_screened_count": 3}]
 
         result = self._rpc(
             "update_prescreen_decisions",
@@ -548,6 +560,12 @@ class TestPrescreenStopping:
         assert result["updated_records"] == ["R09"]
         queue = self._rpc("get_prescreen_queue", decided=True, limit=100)
         assert {r["id"]: r["decision"] for r in queue["records"]}["R09"] == "include"
+
+        # A person included R09: its exclusion no longer counts as automatic.
+        report = self._rpc("get_prescreen_automation_report")
+        assert report["excluded_count"] == 8
+        assert report["not_screened_count"] == 2
+        assert report["methods"] == [{**method, "not_screened_count": 2}]
 
     def test_a_task_reviewed_alone_finishes_after_a_stop(self):
         task = self._launch(("alice",))

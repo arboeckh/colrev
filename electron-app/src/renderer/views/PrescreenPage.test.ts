@@ -488,6 +488,93 @@ describe('PrescreenPage last decision', () => {
 });
 
 /**
+ * PRISMA 2020 reports the records excluded by automation tools apart. After a
+ * prescreen ranked with ASReview, those are the records nobody screened: the
+ * completion screen says how many, and with which method.
+ */
+describe('PrescreenPage records nobody screened', () => {
+  let ctx: RendererTestContext;
+
+  beforeEach(() => {
+    ctx = setupRendererTest();
+    ctx.mock.rpc.onError('get_current_managed_review_task', { message: 'not managed' });
+    ctx.mock.rpc.on('list_managed_review_tasks', () => tasksResponse('prescreen'));
+    stubQueue(ctx, ['r1']);
+    ctx.mock.rpc.on('prescreen_record', (params) => ({
+      success: true,
+      project_id: 'lit-review',
+      record: {
+        id: params.record_id as string,
+        decision: params.decision as 'include' | 'exclude',
+        new_status: 'rev_prescreen_excluded',
+      },
+      remaining_count: 0,
+      already_decided: false,
+    }));
+  });
+
+  async function finishQueue(): Promise<VueWrapper> {
+    const wrapper = await mountPage(ctx);
+    await wrapper.find('[data-testid="prescreen-btn-exclude"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(true);
+    return wrapper;
+  }
+
+  it('reports them apart from the exclusions a person decided, and names the method', async () => {
+    ctx.mock.rpc.on('get_prescreen_automation_report', () => ({
+      success: true,
+      project_id: 'lit-review',
+      excluded_count: 40,
+      not_screened_count: 31,
+      methods: [
+        {
+          asreview_version: '3.1.2',
+          model: 'elas_u5',
+          stopping_rule: 'n_consecutive_irrelevant',
+          stopping_n: 50,
+          not_screened_count: 31,
+        },
+      ],
+    }));
+
+    const wrapper = await finishQueue();
+
+    const text = (id: string) => wrapper.find(`[data-testid="prescreen-complete-${id}"]`).text();
+    expect(text('not-screened-count')).toBe('31');
+    expect(text('decided-count')).toBe('9');
+    expect(text('not-screened')).toContain('Of the 40 excluded, 31 were never screened');
+    expect(text('automation-method')).toContain(
+      'Method: ASReview 3.1.2, elas_u5, stopped after 50 irrelevant in a row.',
+    );
+  });
+
+  it('says nothing more when every exclusion was decided', async () => {
+    ctx.mock.rpc.on('get_prescreen_automation_report', () => ({
+      success: true,
+      project_id: 'lit-review',
+      excluded_count: 1,
+      not_screened_count: 0,
+      methods: [],
+    }));
+
+    const wrapper = await finishQueue();
+
+    expect(wrapper.find('[data-testid="prescreen-complete-total"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="prescreen-complete-not-screened"]').exists()).toBe(false);
+  });
+
+  it('still shows the counts when the report cannot be read', async () => {
+    ctx.mock.rpc.onError('get_prescreen_automation_report', { message: 'boom' });
+
+    const wrapper = await finishQueue();
+
+    expect(wrapper.find('[data-testid="prescreen-complete-total"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="prescreen-complete-not-screened"]').exists()).toBe(false);
+  });
+});
+
+/**
  * The queue map and its "Record n of N" counter show the whole round from the
  * first record. They used to show a first page of 50 and grow once it was done.
  */
@@ -926,7 +1013,7 @@ describe('PrescreenPage ranked with ASReview', () => {
     expect(ctx.mock.rpc.callsTo('stop_prescreen')[0].params).toMatchObject({ task_id: 't1' });
     expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(true);
     expect(wrapper.get('[data-testid="prescreen-stopped-title"]').text()).toBe('Screening stopped');
-    expect(wrapper.get('[data-testid="prescreen-complete-not-screened"]').text()).toBe('3');
+    expect(wrapper.get('[data-testid="prescreen-complete-unread"]').text()).toBe('3');
   });
 
   it('takes the stop back from an include', async () => {

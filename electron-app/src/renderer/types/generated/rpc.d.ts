@@ -861,6 +861,33 @@ export interface GetPreprocessingSummaryResponse {
   [k: string]: unknown;
 }
 
+export interface GetPrescreenAutomationReportRequest {
+  base_path?: string | null;
+  project_id: string;
+  verbose?: boolean;
+}
+
+export interface GetPrescreenAutomationReportResponse {
+  excluded_count: number;
+  methods?: PrescreenAutomationMethod[];
+  not_screened_count: number;
+  project_id: string;
+  success?: true;
+  [k: string]: unknown;
+}
+/**
+ * What ranked and stopped the rounds whose "not screened" exclusions count.
+ */
+
+export interface PrescreenAutomationMethod {
+  asreview_version?: string | null;
+  model?: string | null;
+  not_screened_count: number;
+  stopping_n?: number | null;
+  stopping_rule?: "n_consecutive_irrelevant" | null;
+  [k: string]: unknown;
+}
+
 export interface GetPrescreenQueueRequest {
   base_path?: string | null;
   decided?: boolean;
@@ -2128,6 +2155,10 @@ export interface RPCMethods {
   "get_preprocessing_summary": {
     params: GetPreprocessingSummaryRequest;
     result: GetPreprocessingSummaryResponse;
+  };
+  "get_prescreen_automation_report": {
+    params: GetPrescreenAutomationReportRequest;
+    result: GetPrescreenAutomationReportResponse;
   };
   "get_prescreen_queue": {
     params: GetPrescreenQueueRequest;
