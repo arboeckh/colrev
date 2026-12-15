@@ -51,6 +51,12 @@ describe('resolveBackendLaunch', () => {
     expect(spec.env.PATH.split(path.delimiter)[0]).toBe(path.join(bundleRoot, 'Scripts'));
   });
 
+  it('gives the backend a cache directory under userData, never the project', () => {
+    expect(resolveBackendLaunch(input()).env.COLREV_APP_CACHE_DIR).toBe(
+      path.join('/userData', 'cache'),
+    );
+  });
+
   it('leaves PATH untouched in dev — there is no bundle to prepend', () => {
     expect(resolveBackendLaunch(input()).env.PATH).toBe('/usr/bin');
   });

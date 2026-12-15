@@ -8,6 +8,8 @@ exactly one place.
 
 from __future__ import annotations
 
+from typing import Any
+from typing import Dict
 from typing import Iterable
 from typing import Optional
 from typing import Set
@@ -41,6 +43,20 @@ def task_record_ids(
     Returns:
         Set of allowed record IDs, or ``None`` when no task_id was given.
     """
+    task = reviewer_task(review_manager=review_manager, task_id=task_id, stage=stage)
+    if task is None:
+        return None
+    return set(task["record_ids"])
+
+
+def reviewer_task(
+    *,
+    review_manager: colrev.review_manager.ReviewManager,
+    task_id: Optional[str],
+    stage: str,
+) -> Optional[Dict[str, Any]]:
+    """The task ``task_id`` names, once the current branch is one of its
+    reviewer branches (see :func:`task_record_ids`); ``None`` without one."""
     if not task_id:
         return None
     service = ManagedReviewService(review_manager=review_manager)
@@ -53,7 +69,25 @@ def task_record_ids(
             f"Managed {stage} tasks can only be reviewed from an "
             "assigned reviewer branch."
         )
-    return set(task["record_ids"])
+    return task
+
+
+def current_branch(review_manager: colrev.review_manager.ReviewManager) -> str:
+    return ManagedReviewService(review_manager=review_manager)._get_current_branch()
+
+
+def active_task_of_current_branch(
+    *, review_manager: colrev.review_manager.ReviewManager, stage: str
+) -> Optional[Dict[str, Any]]:
+    """The active task of ``stage`` the checked-out branch reviews, if any."""
+    service = ManagedReviewService(review_manager=review_manager)
+    branch = service._get_current_branch()
+    for task in service.load_manifest()["managed_tasks"]:
+        if task["kind"] != stage or task["state"] not in TASK_STATES_ACTIVE:
+            continue
+        if any(r["branch_name"] == branch for r in task["reviewers"]):
+            return task
+    return None
 
 
 def require_task_id_for_covered_record(

@@ -23,6 +23,8 @@ from pydantic import BaseModel
 from pydantic import ConfigDict
 
 from colrev.ui_jsonrpc.managed_review import ManagedReviewService
+from colrev.ui_jsonrpc.prescreen_ranking import PrescreenSettings
+from colrev.ui_jsonrpc.prescreen_ranking import PrescreenTaskSettings
 from colrev.ui_jsonrpc.framework import BaseHandler
 from colrev.ui_jsonrpc.framework import ProjectResponse
 from colrev.ui_jsonrpc.framework import ProjectScopedRequest
@@ -60,6 +62,9 @@ class CreateManagedReviewTaskRequest(ProjectScopedRequest):
     kind: ManagedReviewKind
     reviewer_logins: List[str]
     created_by: str = "unknown"
+    #: How a prescreen task orders its queue. Saved as the project default
+    #: (``app_settings.prescreen``); omitted, the default applies.
+    prescreen: Optional[PrescreenSettings] = None
 
 
 class CancelManagedReviewTaskRequest(ProjectScopedRequest):
@@ -142,6 +147,10 @@ class ManagedReviewTask(_ServiceModel):
     canceled_by: Optional[str] = None
     reconciliation_summary: Optional[ManagedReviewReconciliationSummary] = None
     record_count: int
+    #: How a prescreen task orders its queue, frozen at launch. Absent on
+    #: screen tasks and on prescreen tasks launched before ranking existed
+    #: (dataset order).
+    prescreen: Optional[PrescreenTaskSettings] = None
 
 
 class ManagedReviewTracking(_ServiceModel):
@@ -199,6 +208,8 @@ class GetManagedReviewTaskReadinessResponse(ProjectResponse):
     issues: List[str]
     ready: bool
     tracking: ManagedReviewTracking
+    #: The project's default ranking for a prescreen launch (prescreen only).
+    prescreen_settings: Optional[PrescreenSettings] = None
 
 
 class ListManagedReviewTasksResponse(ProjectResponse):
@@ -329,6 +340,9 @@ class ManagedReviewHandler(BaseHandler):
                 kind=req.kind,
                 reviewer_logins=req.reviewer_logins,
                 created_by=req.created_by,
+                prescreen=(
+                    req.prescreen.model_dump() if req.prescreen is not None else None
+                ),
             ),
         )
 
