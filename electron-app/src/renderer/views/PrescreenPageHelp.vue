@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Workflow, Rocket, Eye, GitMerge, ArrowRight } from 'lucide-vue-next';
+import { Workflow, Rocket, Eye, GitMerge, ArrowRight, Sparkles, Hand } from 'lucide-vue-next';
 import HelpDrawer from '@/components/layout/HelpDrawer.vue';
 import HelpSection from '@/components/layout/HelpSection.vue';
 </script>
@@ -47,8 +47,46 @@ import HelpSection from '@/components/layout/HelpSection.vue';
         reviewer can see your progress.
       </HelpSection>
 
+      <HelpSection :icon="Sparkles" title="Ranking with ASReview">
+        Under <span class="text-ink-800 font-medium">Order</span> on the Launch
+        tab, choose <span class="text-ink-800 font-medium">Rank with ASReview</span>
+        to have ASReview's active learning (model ELAS u5) order each reviewer's
+        queue. The choice is saved as the project's default.
+        <ul class="mt-2 space-y-1 list-disc list-inside marker:text-ink-400">
+          <li>
+            <span class="text-ink-800 font-medium">The ranked queue.</span> After
+            each decision, ASReview learns from it and moves the records most
+            likely to be relevant to the front of the records you have not seen
+            yet. Each reviewer's model learns from their own decisions only, so the
+            two reviewers see different orders. The progress bar shows your
+            decisions in the order you made them, then the ranked rest.
+          </li>
+          <li>
+            <span class="text-ink-800 font-medium">The random phase.</span> The
+            model needs one included and one excluded record before it can rank.
+            Until then the records come in random order. To get there faster, use
+            <span class="text-ink-800 font-medium">Find a record you know is relevant</span>
+            to search for one and include it.
+          </li>
+        </ul>
+      </HelpSection>
+
+      <HelpSection :icon="Hand" title="Stopping early">
+        With ASReview, a reviewer need not read every record. The stopping rule
+        fires after a number of irrelevant records in a row (50 unless set
+        otherwise at launch); the page counts them, for example
+        <span class="text-ink-800 font-medium">37 of 50 irrelevant in a row</span>.
+        Once it fires, <span class="text-ink-800 font-medium">Stop screening</span>
+        ends your review. The records you leave unread are
+        <span class="text-ink-800 font-medium">not screened</span>: they count as
+        excluded, unless the other reviewer includes one, which makes it a
+        conflict to resolve at reconciliation. A record neither reviewer read is
+        excluded automatically, and the audit says so. You can screen on after
+        stopping with <span class="text-ink-800 font-medium">Screen more records</span>.
+      </HelpSection>
+
       <HelpSection :icon="GitMerge" title="Reconcile phase">
-        Once both reviewers finish, open the Reconcile tab. Click
+        Once both reviewers finish (or stop, when ranking with ASReview), open the Reconcile tab. Click
         <span class="text-ink-800 font-medium">Start Reconciliation</span> to walk
         through agreements and conflicts. CoLRev auto-resolves matching decisions
         and asks you to decide on disagreements. After reconciliation is applied,

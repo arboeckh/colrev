@@ -19,6 +19,7 @@ import {
   type RendererTestContext,
 } from '@/test/harness';
 import { useProjectDataStore } from '@/stores/projectData';
+import { useManagedReviewStore } from '@/stores/managedReview';
 import type { ManagedReviewTask, PrescreenQueueRecord } from '@/types/generated/rpc';
 import PrescreenPage from './PrescreenPage.vue';
 
@@ -728,5 +729,262 @@ describe('PrescreenPage record excluded before the prescreen', () => {
     const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
     expect(wrapper.find('[data-testid="prescreen-locked-exclusion"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="prescreen-btn-include"]').exists()).toBe(true);
+  });
+});
+
+/**
+ * A task ranked with ASReview serves the reviewer's queue in their model's
+ * order. The page re-ranks after each flushed decision without waiting for
+ * it, reorders only what the reviewer has not seen, and offers to stop once
+ * the stopping rule fires (`plans/asreview-prescreen.md` §6.2, §6.5, §6.7).
+ */
+describe('PrescreenPage ranked with ASReview', () => {
+  let ctx: RendererTestContext;
+  const ids = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'];
+  /** Decisions on disk, in the order they were made. */
+  let decided: Map<string, 'include' | 'exclude'>;
+  let stopped: boolean;
+  /** The model's order of the undecided records; reversed once it can train. */
+  let rankUndecided: (undecided: string[]) => string[];
+  const N = 2;
+
+  function rankingState() {
+    const labels = [...decided.values()];
+    let consecutive = 0;
+    for (let i = labels.length - 1; i >= 0 && labels[i] === 'exclude'; i--) consecutive += 1;
+    const relevant = labels.filter((l) => l === 'include').length;
+    return {
+      method: 'asreview' as const,
+      model: 'elas_u5',
+      phase: (relevant > 0 && relevant < labels.length ? 'active' : 'random') as
+        | 'active'
+        | 'random',
+      relevant_count: relevant,
+      irrelevant_count: labels.length - relevant,
+      stopped,
+      stopping: {
+        rule: 'n_consecutive_irrelevant' as const,
+        n: N,
+        consecutive_irrelevant: consecutive,
+        fired: consecutive >= N,
+      },
+    };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    ctx = setupRendererTest();
+    decided = new Map();
+    stopped = false;
+    rankUndecided = (undecided) => undecided;
+    ctx.mock.rpc.on('get_current_managed_review_task', () => ({
+      success: true,
+      project_id: 'lit-review',
+      kind: 'prescreen' as const,
+      current_branch: 'review/prescreen/t1/me',
+      task: {
+        id: 't1',
+        kind: 'prescreen',
+        state: 'active',
+        reviewers: [],
+        record_ids: ids,
+        prescreen: { ranking: 'asreview', model: 'elas_u5', stopping: { n: N } },
+      } as unknown as ManagedReviewTask,
+    }));
+    ctx.mock.rpc.on('get_prescreen_queue', () => {
+      const undecided = rankUndecided(ids.filter((id) => !decided.has(id)));
+      const records = [
+        ...[...decided].map(([id, decision]) => ({ ...queueRecord(id), decision })),
+        ...undecided.map((id, i) => ({ ...queueRecord(id), decision: null, rank: i + 1 })),
+      ];
+      return {
+        success: true,
+        project_id: 'lit-review',
+        total_count: records.length,
+        records,
+        ranking: rankingState(),
+      };
+    });
+    ctx.mock.rpc.on('prescreen_record', (params) => {
+      decided.set(params.record_id, params.decision);
+      stopped = false;
+      return {
+        success: true,
+        project_id: 'lit-review',
+        record: { id: params.record_id, decision: params.decision, new_status: 'x' },
+        remaining_count: ids.length - decided.size,
+        already_decided: false,
+      };
+    });
+    ctx.mock.rpc.on('stop_prescreen', () => {
+      stopped = true;
+      return {
+        success: true,
+        project_id: 'lit-review',
+        already_stopped: false,
+        stopped_at: '2026-12-15T00:00:00Z',
+        not_screened_count: ids.length - decided.size,
+      };
+    });
+  });
+
+  afterEach(() => {
+    document.querySelectorAll('[role="dialog"]').forEach((el) => el.remove());
+  });
+
+  async function decide(wrapper: VueWrapper, decision: 'include' | 'exclude') {
+    afterReading();
+    await wrapper.find(`[data-testid="prescreen-btn-${decision}"]`).trigger('click');
+    await flushPromises();
+  }
+
+  function bodyTestId(id: string): HTMLElement | null {
+    return document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  }
+
+  it('reorders only the records not yet shown, after each flushed decision', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    expect(currentRecordId(wrapper)).toBe('r1');
+
+    // Once trained, the model puts r6 first.
+    rankUndecided = (undecided) => [...undecided].reverse();
+    await decide(wrapper, 'include');
+
+    // r2 was on screen before the new ranking arrived: it keeps its place.
+    expect(currentRecordId(wrapper)).toBe('r2');
+    expect(ctx.mock.rpc.countOf('get_prescreen_queue')).toBe(2);
+    // The rank the reviewer was shown goes to the screening log.
+    expect(ctx.mock.rpc.callsTo('prescreen_record')[0].params).toMatchObject({
+      record_id: 'r1',
+      rank: 1,
+    });
+
+    await decide(wrapper, 'exclude');
+    expect(currentRecordId(wrapper)).toBe('r6');
+  });
+
+  it('does not wait for the ranking to move on', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    ctx.mock.rpc.on('get_prescreen_queue', () => new Promise(() => {}));
+
+    await decide(wrapper, 'include');
+    expect(currentRecordId(wrapper)).toBe('r2');
+    await decide(wrapper, 'exclude');
+    expect(currentRecordId(wrapper)).toBe('r3');
+  });
+
+  it('says when the order is random and offers the record search', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+
+    expect(wrapper.find('[data-testid="prescreen-random-phase"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="prescreen-find-relevant-btn"]').trigger('click');
+    await flushPromises();
+    const input = bodyTestId('prescreen-jump-input') as HTMLInputElement | null;
+    expect(input?.placeholder).toContain('a record you know is relevant');
+
+    // The record found comes forward to where the unseen records start, so
+    // the walkthrough carries on with the best-ranked one after it.
+    wrapper.findComponent({ name: 'QueueJumpDialog' }).vm.$emit('jump', 4);
+    await flushPromises();
+    expect(currentRecordId(wrapper)).toBe('r5');
+    expect(wrapper.find('[data-testid="prescreen-record-counter"]').text()).toBe('Record 2 of 6');
+
+    await decide(wrapper, 'include');
+    expect(currentRecordId(wrapper)).toBe('r2');
+
+    // Included and excluded: the model ranks from here.
+    await decide(wrapper, 'exclude');
+    expect(wrapper.find('[data-testid="prescreen-random-phase"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="prescreen-ranked-phase"]').exists()).toBe(true);
+  });
+
+  it('counts the stopping rule and offers to stop once it fires', async () => {
+    vi.spyOn(useProjectDataStore(), 'refreshNow').mockResolvedValue();
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    const progress = () => wrapper.get('[data-testid="prescreen-stopping-progress"]').text();
+
+    await decide(wrapper, 'include');
+    expect(progress()).toBe('0 of 2 irrelevant in a row');
+    await decide(wrapper, 'exclude');
+    expect(progress()).toBe('1 of 2 irrelevant in a row');
+    expect(wrapper.find('[data-testid="prescreen-stop-btn"]').exists()).toBe(false);
+    await decide(wrapper, 'exclude');
+    expect(progress()).toBe('2 of 2 irrelevant in a row');
+
+    await wrapper.get('[data-testid="prescreen-stop-btn"]').trigger('click');
+    await flushPromises();
+    expect(bodyTestId('prescreen-stop-description')?.textContent).toContain(
+      '3 records stay unread',
+    );
+    expect(bodyTestId('prescreen-stop-description')?.textContent).toContain(
+      'unless the other reviewer includes them',
+    );
+
+    bodyTestId('prescreen-stop-confirm')!.click();
+    await flushPromises();
+
+    expect(ctx.mock.rpc.callsTo('stop_prescreen')[0].params).toMatchObject({ task_id: 't1' });
+    expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="prescreen-stopped-title"]').text()).toBe('Screening stopped');
+    expect(wrapper.get('[data-testid="prescreen-complete-not-screened"]').text()).toBe('3');
+  });
+
+  it('takes the stop back from an include', async () => {
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    await decide(wrapper, 'exclude');
+    await decide(wrapper, 'exclude');
+    expect(wrapper.find('[data-testid="prescreen-stop-btn"]').exists()).toBe(true);
+
+    await decide(wrapper, 'include');
+    expect(wrapper.find('[data-testid="prescreen-stop-btn"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="prescreen-stopping-progress"]').text()).toBe(
+      '0 of 2 irrelevant in a row',
+    );
+  });
+
+  it('opens on the completion screen after a stop, and can screen on', async () => {
+    decided = new Map([
+      ['r1', 'include'],
+      ['r2', 'exclude'],
+      ['r3', 'exclude'],
+    ]);
+    stopped = true;
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+
+    expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="prescreen-stopped-text"]').text()).toContain(
+      '3 records were left unread',
+    );
+
+    await wrapper.get('[data-testid="prescreen-screen-on-btn"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(false);
+    expect(currentRecordId(wrapper)).toBe('r4');
+  });
+
+  it('finishes a solo round after a stop as at the end of the queue', async () => {
+    decided = new Map([
+      ['r1', 'include'],
+      ['r2', 'exclude'],
+      ['r3', 'exclude'],
+    ]);
+    stopped = true;
+    ctx.mock.rpc.on('list_managed_review_tasks', () =>
+      tasksResponse('prescreen', [
+        { id: 't1', kind: 'prescreen', state: 'active', reviewers: [] } as unknown as ManagedReviewTask,
+      ]),
+    );
+    ctx.openProject();
+    ctx.setGitState({ branch: 'review/prescreen/t1/me' });
+    await useManagedReviewStore().refresh();
+    const wrapper = mount(PrescreenPage, { props: { embedded: true, solo: true } });
+    mounted.push(wrapper);
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="prescreen-stopped-text"]').text()).toContain(
+      'Finishing the prescreen excludes them as not screened',
+    );
+    await wrapper.get('[data-testid="prescreen-finish-solo-btn"]').trigger('click');
+    expect(wrapper.emitted('navigateReconcile')).toHaveLength(1);
   });
 });

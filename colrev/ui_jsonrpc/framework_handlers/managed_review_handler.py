@@ -119,6 +119,12 @@ class ManagedReviewReviewerProgress(ManagedReviewReviewer):
     #: Commits on this machine's copy of the reviewer branch that the remote
     #: lacks — decisions nobody else (and no other reconciler) can see yet.
     unpublished_count: int = 0
+    #: The reviewer stopped an ASReview-ranked prescreen (``stop_prescreen``,
+    #: as committed on their branch). Their undecided records are then not
+    #: pending but not screened, and ``pending_count`` is 0.
+    stopped: bool = False
+    #: The records a reviewer who stopped left unread.
+    not_screened_count: int = 0
 
 
 class ManagedReviewReconciliationSummary(_ServiceModel):

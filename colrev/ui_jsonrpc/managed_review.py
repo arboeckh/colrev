@@ -583,12 +583,24 @@ class ManagedReviewService:
                 completed_count = self._count_reviewer_decisions(
                     task=task, branch_ref=branch_ref
                 )
+            undecided = record_count - completed_count
+            # A reviewer who stopped an ASReview-ranked prescreen has nothing
+            # pending: what they left unread is "not screened" (§6.8), which
+            # no longer holds up the reconciliation.
+            stopped = (
+                task["state"] in TASK_STATES_ACTIVE
+                and self._reviewer_stopped(
+                    task=task, reviewer=reviewer, branch_ref=branch_ref
+                )
+            )
             reviewer_progress.append(
                 {
                     **reviewer,
                     "branch_ref": branch_ref,
                     "completed_count": completed_count,
-                    "pending_count": record_count - completed_count,
+                    "pending_count": 0 if stopped else undecided,
+                    "stopped": stopped,
+                    "not_screened_count": undecided if stopped else 0,
                     "available": True,
                     # Only an in-flight task has anything left to share; a
                     # completed task's branches are retired.
@@ -605,6 +617,21 @@ class ManagedReviewService:
         serialized["reviewer_progress"] = reviewer_progress
         serialized["record_count"] = record_count
         return serialized
+
+    def _reviewer_stopped(
+        self, *, task: Dict[str, Any], reviewer: Dict[str, Any], branch_ref: str
+    ) -> bool:
+        """The reviewer's committed screening log ends in a stop in force."""
+
+        if not prescreen_ranking.task_ranks_with_asreview(task):
+            return False
+        log = prescreen_ranking.read_log_at_ref(
+            git_repo=self.review_manager.dataset.git_repo.repo,
+            ref=branch_ref,
+            task_id=task["id"],
+            login=prescreen_ranking.log_login(reviewer),
+        )
+        return prescreen_ranking.active_stop(log) is not None
 
     def list_tasks(self, *, kind: str) -> Dict[str, Any]:
         """List managed-review tasks for a review step."""

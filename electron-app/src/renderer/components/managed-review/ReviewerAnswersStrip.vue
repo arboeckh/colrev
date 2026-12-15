@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { Check, X, Circle } from 'lucide-vue-next';
 import type { ReconciliationPreviewItem } from '@/types/generated/rpc';
-import { reviewerStatusToDecision, type ReconcileKind } from './reconcile-utils';
+import { isNotScreened, reviewerStatusToDecision, type ReconcileKind } from './reconcile-utils';
 
 defineProps<{
   reviewers: ReconciliationPreviewItem['reviewers'];
   kind: ReconcileKind;
 }>();
 
-function decisionLabel(status: string, kind: ReconcileKind): 'Include' | 'Exclude' | 'Pending' {
+function decisionLabel(
+  status: string,
+  kind: ReconcileKind,
+): 'Include' | 'Exclude' | 'Not screened' | 'Pending' {
   const d = reviewerStatusToDecision(status, kind);
   if (d === 'include') return 'Include';
   if (d === 'exclude') return 'Exclude';
+  if (isNotScreened(status)) return 'Not screened';
   return 'Pending';
 }
 </script>

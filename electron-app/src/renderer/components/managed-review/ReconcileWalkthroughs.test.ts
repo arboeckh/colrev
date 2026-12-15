@@ -213,4 +213,99 @@ describe('reconciliation walkthroughs', () => {
 
     expect(wrapper.text()).toContain('The late abstract.');
   });
+
+  describe('prescreen ranked with ASReview', () => {
+    const stop = (notScreened: number) => ({
+      stopped: true as const,
+      rule: { rule: 'n_consecutive_irrelevant' as const, n: 50 },
+      consecutive_irrelevant: 50,
+      not_screened_count: notScreened,
+      at: '2026-12-15T00:00:00Z',
+    });
+
+    /** Alice included the record; Bob stopped before he read it. */
+    function notScreenedConflict(): ReconciliationPreviewItem {
+      const conflict = item('a', 'prescreen', 'conflict');
+      conflict.reviewers[1].status = 'not_screened';
+      return conflict;
+    }
+
+    function rankedPreview(
+      items: ReconciliationPreviewItem[],
+      notScreenedCount: number,
+    ): GetReconciliationPreviewResponse {
+      return {
+        ...previewOf(items),
+        summary: { auto_resolved_count: 3, not_screened_count: notScreenedCount },
+        task: { id: 't1', reviewers: [{ role: 'reviewer_a' }, { role: 'reviewer_b' }] },
+        screening: [
+          { role: 'reviewer_a', github_login: 'alice', stopped: false, stop: null },
+          { role: 'reviewer_b', github_login: 'bob', stopped: true, stop: stop(7) },
+        ],
+      } as unknown as GetReconciliationPreviewResponse;
+    }
+
+    it('shows "not screened" for the reviewer who never saw the record, and excludes with them', async () => {
+      ctx.mock.rpc.on('get_reconciliation_preview', rankedPreview([notScreenedConflict()], 2));
+      ctx.mock.rpc.on('apply_reconciliation', {
+        success: true,
+        project_id: TEST_PROJECT_ID,
+        task_id: 't1',
+        commit_sha: 'deadbeefcafe',
+        resolved_count: 1,
+        retired_branches: [],
+      } as never);
+
+      const wrapper = mount(ReconcileWalkthrough, { props: { taskId: 't1', kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(
+        wrapper.get('[data-testid="reconcile-btn-exclude-reviewer-reviewer_b"]').text(),
+      ).toBe('@bob · not screened');
+      expect(
+        wrapper.get('[data-testid="reconcile-btn-include-reviewer-reviewer_a"]').text(),
+      ).toBe('@alice');
+      expect(wrapper.get('[data-testid="reconcile-not-screened-note"]').text()).toContain(
+        'bob never read this record',
+      );
+
+      await wrapper.get('[data-testid="reconcile-btn-exclude"]').trigger('click');
+      expect(wrapper.get('[data-testid="reconcile-decision-indicator"]').text()).toContain(
+        'Excluded',
+      );
+      await wrapper.get('[data-testid="reconcile-apply-btn"]').trigger('click');
+      await flushPromises();
+
+      const call = ctx.mock.rpc.calls.find((c) => c.method === 'apply_reconciliation');
+      expect(call?.params).toMatchObject({
+        resolutions: [{ record_id: 'a', selected_reviewer: 'reviewer_b' }],
+      });
+    });
+
+    it('sums up who stopped and the records nobody screened', async () => {
+      ctx.mock.rpc.on('get_reconciliation_preview', rankedPreview([], 2));
+
+      const wrapper = mount(ReconcileWalkthrough, { props: { taskId: 't1', kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.find('[data-testid="reconcile-no-conflicts"]').exists()).toBe(true);
+      expect(wrapper.get('[data-testid="reconcile-stopped-reviewer_b"]').text()).toContain(
+        'bob stopped screening when the stopping rule fired (50 irrelevant in a row), with 7 records unread.',
+      );
+      expect(wrapper.find('[data-testid="reconcile-stopped-reviewer_a"]').exists()).toBe(false);
+      expect(wrapper.get('[data-testid="reconcile-not-screened-count"]').text()).toBe(
+        '2 records that neither reviewer read are excluded as not screened (ASReview stopping rule).',
+      );
+    });
+
+    it('says nothing of stopping for a task in dataset order', async () => {
+      ctx.mock.rpc.on('get_reconciliation_preview', previewOf([item('a', 'prescreen', 'conflict')]));
+
+      const wrapper = mount(ReconcileWalkthrough, { props: { taskId: 't1', kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.find('[data-testid="reconcile-not-screened-summary"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="reconcile-not-screened-note"]').exists()).toBe(false);
+    });
+  });
 });

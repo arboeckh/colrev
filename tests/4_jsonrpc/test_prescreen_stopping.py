@@ -389,6 +389,48 @@ class TestPrescreenStopping:
         )
         assert "Both reviewers must finish" in error["message"]
 
+    # -- the task's reviewer progress --------------------------------------------
+
+    def _progress(self, task: dict) -> dict:
+        tasks = self._rpc("list_managed_review_tasks", kind="prescreen")["tasks"]
+        listed = next(t for t in tasks if t["id"] == task["id"])
+        return {p["role"]: p for p in listed["reviewer_progress"]}
+
+    def test_a_reviewer_who_stopped_has_nothing_pending(self):
+        task = self._launch()
+        self._screen(task, "reviewer_a", self.ALICE, stop=True)
+        self._screen(task, "reviewer_b", self.BOB, stop=False)
+
+        progress = self._progress(task)
+        # Alice stopped: her four unread records are not screened, not pending,
+        # so the gates that wait for every reviewer to finish open for her.
+        assert progress["reviewer_a"]["completed_count"] == 8
+        assert progress["reviewer_a"]["stopped"] is True
+        assert progress["reviewer_a"]["pending_count"] == 0
+        assert progress["reviewer_a"]["not_screened_count"] == 4
+        # Bob did not: his undecided records are still to come.
+        assert progress["reviewer_b"]["completed_count"] == 7
+        assert progress["reviewer_b"]["stopped"] is False
+        assert progress["reviewer_b"]["pending_count"] == 5
+        assert progress["reviewer_b"]["not_screened_count"] == 0
+
+    def test_an_uncommitted_stop_is_not_reported_yet(self):
+        task = self._launch(("alice",))
+        self._checkout(task, "reviewer_a")
+        for record_id, decision in self.ALICE:
+            self._decide(task, record_id, decision)
+        self._stop(task)
+        # The progress reads the committed branch, like the decisions.
+        assert self._progress(task)["reviewer_a"]["stopped"] is False
+        self._rpc("commit_changes", message="Alice stops")
+        assert self._progress(task)["reviewer_a"]["stopped"] is True
+
+    def test_a_task_in_dataset_order_reports_no_stop(self):
+        task = self._launch(("alice",), ranking="dataset_order")
+        progress = self._progress(task)
+        assert progress["reviewer_a"]["stopped"] is False
+        assert progress["reviewer_a"]["pending_count"] == 12
+
     # -- apply and the audit ----------------------------------------------------
 
     def test_apply_writes_not_screened_exclusions_and_the_audit(self):

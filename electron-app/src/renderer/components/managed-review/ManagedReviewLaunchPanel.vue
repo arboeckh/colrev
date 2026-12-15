@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, UserPlus } from 'luci
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { ReviewerSelector } from '@/components/common';
 import CollaboratorInviteForm from '@/components/common/CollaboratorInviteForm.vue';
@@ -27,6 +28,7 @@ import { WORKFLOW_STEPS } from '@/types/project';
 import type {
   GetManagedReviewTaskReadinessResponse,
   ManagedReviewTask,
+  PrescreenSettings,
 } from '@/types/generated/rpc';
 import type { GitHubCollaborator } from '@/types/window';
 
@@ -89,6 +91,74 @@ const reviewersChosen = computed(() =>
     : !!reviewerA.value && !!reviewerB.value && reviewerA.value !== reviewerB.value,
 );
 
+// How a prescreen task orders its queue: in dataset order, or ranked by
+// ASReview's active learning. The form starts from the project's default
+// (`app_settings.prescreen`), and the launch saves what it is set to as the
+// new default. Until the user touches it, every readiness load resets it.
+const DEFAULT_STOPPING_N = 50;
+const rankWithAsreview = ref(false);
+const stoppingN = ref<string | number>(DEFAULT_STOPPING_N);
+let rankingTouched = false;
+const showRanking = computed(() => props.kind === 'prescreen');
+const stoppingNValue = computed(() => Number(stoppingN.value));
+const stoppingNValid = computed(
+  () => Number.isInteger(stoppingNValue.value) && stoppingNValue.value >= 1,
+);
+
+function setRanking(asreview: boolean) {
+  rankingTouched = true;
+  rankWithAsreview.value = asreview;
+}
+
+function onStoppingNInput(value: string | number) {
+  rankingTouched = true;
+  stoppingN.value = value;
+}
+
+watch(
+  () => readiness.value?.prescreen_settings,
+  (settings) => {
+    if (rankingTouched || !settings) return;
+    rankWithAsreview.value = settings.ranking === 'asreview';
+    stoppingN.value = settings.stopping?.n ?? DEFAULT_STOPPING_N;
+  },
+);
+
+/** The ranking to launch with; it becomes the project's default. */
+function launchRanking(): PrescreenSettings {
+  return rankWithAsreview.value
+    ? {
+      ranking: 'asreview',
+      model: 'elas_u5',
+      stopping: { rule: 'n_consecutive_irrelevant', n: stoppingNValue.value },
+    }
+    : {
+      ranking: 'dataset_order',
+      // Kept, so switching back to ASReview later starts from this n.
+      stopping: {
+        rule: 'n_consecutive_irrelevant',
+        n: stoppingNValid.value ? stoppingNValue.value : DEFAULT_STOPPING_N,
+      },
+    };
+}
+
+const canLaunchRanking = computed(
+  () => !showRanking.value || !rankWithAsreview.value || stoppingNValid.value,
+);
+
+/** The records a finished round excluded because nobody screened them. */
+const notScreenedSuffix = computed(() => {
+  const count = displayTask.value?.reconciliation_summary?.not_screened_count ?? 0;
+  return count > 0 ? `, ${count} excluded as not screened` : '';
+});
+
+/** How the task on show orders its queue, for the task card. */
+const displayTaskRanking = computed(() => {
+  const settings = displayTask.value?.prescreen;
+  if (settings?.ranking !== 'asreview') return null;
+  return `Ranked with ASReview (${(settings.model ?? 'elas_u5').replace('elas_', 'ELAS ')}) · stop after ${settings.stopping?.n ?? DEFAULT_STOPPING_N} irrelevant in a row`;
+});
+
 // Invite collaborator state
 const showInviteForm = ref(false);
 const inviteUsername = ref('');
@@ -99,6 +169,8 @@ const excludeInviteLogins = computed(() => collaborators.value.map((collab) => c
 const kindLabel = computed(() => (props.kind === 'screen' ? 'Screen' : 'Prescreen'));
 const launchButtonLabel = computed(() => {
   if (!isCreating.value) return `Launch ${kindLabel.value} Task`;
+  // The ASReview features are built after the abstracts are fetched.
+  if (backend.rankingFeatureProgress) return 'Preparing the ASReview ranking…';
   const pct = backend.operationProgress;
   if (pct !== null && pct < 100) return `Fetching abstracts… ${pct}%`;
   return 'Launching…';
@@ -244,13 +316,17 @@ async function createBranches(task: ManagedReviewTask, launchRef: string) {
 async function createTask() {
   if (!projects.currentProjectId || !reviewersChosen.value) return;
 
+  if (!canLaunchRanking.value) return;
+
   isCreating.value = true;
+  backend.resetOperationProgress();
   try {
     const response = await backend.call('create_managed_review_task', {
       project_id: projects.currentProjectId,
       kind: props.kind,
       reviewer_logins: reviewerLogins.value,
       created_by: auth.user?.login ?? 'local-user',
+      ...(showRanking.value ? { prescreen: launchRanking() } : {}),
     });
 
     await createBranches(response.task, response.launch_ref);
@@ -282,6 +358,7 @@ async function createTask() {
     );
   } finally {
     isCreating.value = false;
+    backend.resetOperationProgress();
   }
 }
 
@@ -583,10 +660,64 @@ defineExpose({ refreshData, activeTask, tasks });
           </div>
         </template>
 
+        <div v-if="showRanking" class="space-y-1.5 max-w-md" data-testid="prescreen-ranking">
+          <h3 class="text-sm font-medium">Order</h3>
+          <div
+            class="inline-flex rounded-md border border-border p-0.5"
+            role="radiogroup"
+            aria-label="Prescreen order"
+            data-testid="prescreen-ranking-toggle"
+          >
+            <button
+              v-for="option in ([{ id: 'dataset_order', label: 'Dataset order', asreview: false }, { id: 'asreview', label: 'Rank with ASReview', asreview: true }] as const)"
+              :key="option.id"
+              type="button"
+              role="radio"
+              :aria-checked="rankWithAsreview === option.asreview"
+              :disabled="isCreating"
+              class="px-3 py-1 text-xs font-medium rounded-sm transition-colors"
+              :class="rankWithAsreview === option.asreview ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'"
+              :data-testid="`prescreen-ranking-${option.id}`"
+              @click="setRanking(option.asreview)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+          <p class="text-xs text-muted-foreground">
+            {{ rankWithAsreview
+              ? 'ASReview learns from each decision and shows the records most likely to be relevant first. Each reviewer\'s model learns from their own decisions only. A reviewer may stop once the stopping rule fires; the records they leave unread count as excluded unless the other reviewer includes them.'
+              : 'Every reviewer screens every record, in the order of the dataset.' }}
+            The choice becomes the project's default.
+          </p>
+          <div
+            v-if="rankWithAsreview"
+            class="flex items-center gap-2 text-sm"
+            data-testid="prescreen-stopping"
+          >
+            <label for="prescreen-stopping-n" class="text-muted-foreground">Stop after</label>
+            <Input
+              id="prescreen-stopping-n"
+              :model-value="stoppingN"
+              type="number"
+              min="1"
+              step="1"
+              class="h-8 w-20"
+              :aria-invalid="!stoppingNValid"
+              :disabled="isCreating"
+              data-testid="prescreen-stopping-n"
+              @update:model-value="onStoppingNInput"
+            />
+            <span class="text-muted-foreground">irrelevant records in a row</span>
+          </div>
+          <p v-if="rankWithAsreview && !stoppingNValid" class="text-xs text-destructive">
+            Enter a whole number of at least 1.
+          </p>
+        </div>
+
         <div class="flex items-center gap-3">
           <Button
             size="sm"
-            :disabled="isReadOnly || isCreating || !readiness?.ready || !reviewersChosen || (showCriteria && criteriaCount === 0) || !connection.isOnline"
+            :disabled="isReadOnly || isCreating || !readiness?.ready || !reviewersChosen || (showCriteria && criteriaCount === 0) || !canLaunchRanking || !connection.isOnline"
             :title="connection.isOnline ? undefined : offlineTooltip"
             data-testid="launch-managed-task-btn"
             @click="createTask"
@@ -594,7 +725,14 @@ defineExpose({ refreshData, activeTask, tasks });
             <Loader2 v-if="isCreating" class="h-3 w-3 mr-1 animate-spin" />
             {{ launchButtonLabel }}
           </Button>
-          <span v-if="!isAlone && reviewerA && reviewerB && reviewerA === reviewerB" class="text-xs text-destructive">
+          <span
+            v-if="isCreating && backend.rankingFeatureProgress"
+            class="text-xs text-muted-foreground"
+            data-testid="prescreen-ranking-progress"
+          >
+            {{ backend.rankingFeatureProgress.message }}
+          </span>
+          <span v-else-if="!isAlone && reviewerA && reviewerB && reviewerA === reviewerB" class="text-xs text-destructive">
             Reviewers must be different
           </span>
           <span v-else-if="showCriteria && criteriaCount === 0" class="text-xs text-destructive">
@@ -618,6 +756,13 @@ defineExpose({ refreshData, activeTask, tasks });
             {{ displayTask.state }}
           </Badge>
         </div>
+        <p
+          v-if="displayTaskRanking"
+          class="text-xs text-muted-foreground"
+          data-testid="launch-task-ranking"
+        >
+          {{ displayTaskRanking }}
+        </p>
 
         <!-- Reviewer progress -->
         <div class="border border-border rounded-md overflow-hidden">
@@ -643,6 +788,13 @@ defineExpose({ refreshData, activeTask, tasks });
               >
                 not shared yet
               </span>
+              <span
+                v-if="reviewer.stopped"
+                :title="`Stopped when the stopping rule fired. ${reviewer.not_screened_count} record${reviewer.not_screened_count === 1 ? ' was' : 's were'} left unread.`"
+                :data-testid="`reviewer-stopped-${reviewer.github_login}`"
+              >
+                stopped · {{ reviewer.not_screened_count }} not screened
+              </span>
               <span :data-testid="`reviewer-progress-${reviewer.github_login}`">{{ reviewer.completed_count }} / {{ displayTask.record_count }}</span>
             </span>
           </div>
@@ -651,8 +803,8 @@ defineExpose({ refreshData, activeTask, tasks });
         <!-- Reconciliation summary -->
         <div v-if="displayTask.reconciliation_summary" class="flex items-center gap-2 text-sm text-muted-foreground">
           <CheckCircle2 class="h-3.5 w-3.5 text-emerald-600" />
-          <span v-if="displayTaskSolo" data-testid="solo-finished-summary">Finished by {{ displayTask.reconciliation_summary.resolved_by }} — {{ displayTask.reconciliation_summary.record_count }} decision{{ displayTask.reconciliation_summary.record_count === 1 ? '' : 's' }} applied</span>
-          <span v-else>Reconciled by {{ displayTask.reconciliation_summary.resolved_by }} — {{ displayTask.reconciliation_summary.auto_resolved_count }} auto, {{ displayTask.reconciliation_summary.manual_conflict_count }} manual</span>
+          <span v-if="displayTaskSolo" data-testid="solo-finished-summary">Finished by {{ displayTask.reconciliation_summary.resolved_by }} — {{ displayTask.reconciliation_summary.record_count }} decision{{ displayTask.reconciliation_summary.record_count === 1 ? '' : 's' }} applied{{ notScreenedSuffix }}</span>
+          <span v-else data-testid="reconciled-summary">Reconciled by {{ displayTask.reconciliation_summary.resolved_by }} — {{ displayTask.reconciliation_summary.auto_resolved_count }} auto, {{ displayTask.reconciliation_summary.manual_conflict_count }} manual{{ notScreenedSuffix }}</span>
         </div>
 
         <!-- Continue to Review CTA + cancel -->

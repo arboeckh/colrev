@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { Check, X, Loader2, ArrowRight, Undo2 } from 'lucide-vue-next';
 import { Button } from '@/components/ui/button';
 import type { ReconciliationPreviewItem } from '@/types/generated/rpc';
-import { reviewerStatusToDecision, type ReconcileKind } from './reconcile-utils';
+import { isNotScreened, reviewerStatusToDecision, type ReconcileKind } from './reconcile-utils';
 
 type DecisionState = 'undecided' | 'included' | 'excluded';
 
@@ -39,9 +39,12 @@ const includeReviewers = computed(() =>
   ),
 );
 
+// A reviewer who never read the record (they stopped an ASReview-ranked
+// prescreen before it) stands on the exclude side, marked as such.
 const excludeReviewers = computed(() =>
   props.reviewers.filter(
-    (r) => reviewerStatusToDecision(r.status, props.kind) === 'exclude',
+    (r) =>
+      reviewerStatusToDecision(r.status, props.kind) === 'exclude' || isNotScreened(r.status),
   ),
 );
 </script>
@@ -68,8 +71,9 @@ const excludeReviewers = computed(() =>
           :key="reviewer.role"
           class="ml-1 text-[11px] px-1.5 py-0.5 rounded border border-border/60 text-muted-foreground font-normal"
           :data-testid="`${testIdPrefix}-btn-exclude-reviewer-${reviewer.role}`"
+          :title="isNotScreened(reviewer.status) ? 'Never read this record: stopped screening before it (ASReview stopping rule)' : undefined"
         >
-          @{{ reviewer.github_login }}
+          @{{ reviewer.github_login }}<template v-if="isNotScreened(reviewer.status)"> · not screened</template>
         </span>
         <span
           v-if="showKeyboardHints"
