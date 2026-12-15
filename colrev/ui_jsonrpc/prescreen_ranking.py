@@ -336,20 +336,43 @@ def log_path(*, task_id: str, login: str) -> Path:
     return SCREENING_LOG_DIR / task_id / f"{login}.jsonl"
 
 
-def read_log(*, project_path: Path, task_id: str, login: str) -> List[Dict[str, Any]]:
-    path = project_path / log_path(task_id=task_id, login=login)
-    if not path.is_file():
-        return []
+def parse_log(text: str, *, source: str) -> List[Dict[str, Any]]:
     entries = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line:
             continue
         try:
             entries.append(json.loads(line))
         except json.JSONDecodeError:
-            logger.warning("Skipping an unreadable line in %s", path)
+            logger.warning("Skipping an unreadable line in %s", source)
     return entries
+
+
+def read_log(*, project_path: Path, task_id: str, login: str) -> List[Dict[str, Any]]:
+    path = project_path / log_path(task_id=task_id, login=login)
+    if not path.is_file():
+        return []
+    return parse_log(path.read_text(encoding="utf-8"), source=str(path))
+
+
+def read_log_at_ref(
+    *, git_repo: Any, ref: str, task_id: str, login: str
+) -> List[Dict[str, Any]]:
+    """The reviewer's screening log as committed at ``ref`` (a branch).
+
+    Reconciliation runs on dev, where the logs are not checked out: it reads
+    them from the reviewer branches, the way it reads their records.bib.
+    """
+
+    relative = log_path(task_id=task_id, login=login).as_posix()
+    try:
+        blob = git_repo.commit(ref).tree / relative
+    except KeyError:
+        return []
+    return parse_log(
+        blob.data_stream.read().decode("utf-8"), source=f"{ref}:{relative}"
+    )
 
 
 def append_log(
@@ -384,6 +407,42 @@ def log_entry(
     }
 
 
+def stop_log_entry(
+    *, stopping: Dict[str, Any], consecutive_irrelevant: int, not_screened_count: int
+) -> Dict[str, Any]:
+    """The line ``stop_prescreen`` appends: the reviewer stops here (§6.7)."""
+
+    return {
+        "stopped": True,
+        "rule": {"rule": stopping["rule"], "n": int(stopping["n"])},
+        "consecutive_irrelevant": consecutive_irrelevant,
+        "not_screened_count": not_screened_count,
+        "at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def active_stop(log: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The stop line in force at the end of the log, or None.
+
+    A stop holds until the reviewer screens on: a decision about a record the
+    log had not seen yet undoes it. Revising an earlier decision after the
+    stop does not, since it reads no record that was left unread.
+    """
+
+    stop: Optional[Dict[str, Any]] = None
+    seen = set()
+    for entry in log:
+        if entry.get("stopped") is True:
+            stop = entry
+            continue
+        record_id = entry.get("record_id")
+        if record_id is None or record_id in seen:
+            continue
+        seen.add(record_id)
+        stop = None
+    return stop
+
+
 # ---------------------------------------------------------------------------
 # The reviewer and their labels
 # ---------------------------------------------------------------------------
@@ -401,12 +460,18 @@ def current_reviewer(task: Dict[str, Any], *, branch: str) -> Optional[Reviewer]
 
     for reviewer in task["reviewers"]:
         if reviewer["branch_name"] == branch:
-            # The branch name ends in the sanitized login; the log uses the
-            # same, so it is a safe file name.
-            login = reviewer["branch_name"].rsplit("/", 1)[-1]
             seed = int((task.get("prescreen") or {}).get("seeds", {}).get(reviewer["role"], 0))
-            return Reviewer(role=reviewer["role"], login=login, seed=seed)
+            return Reviewer(role=reviewer["role"], login=log_login(reviewer), seed=seed)
     return None
+
+
+def log_login(reviewer: Dict[str, Any]) -> str:
+    """The name of a task reviewer's screening log (without ``.jsonl``).
+
+    The branch name ends in the sanitized login, so it is a safe file name.
+    """
+
+    return reviewer["branch_name"].rsplit("/", 1)[-1]
 
 
 def labels_of(
@@ -461,6 +526,8 @@ class RankedQueue:
     #: Irrelevant labels in a row at the end of the decision order.
     consecutive_irrelevant: int
     settings: Dict[str, Any] = field(default_factory=dict)
+    #: The reviewer's stop in force (``stop_prescreen``), or None.
+    stop: Optional[Dict[str, Any]] = None
 
     @property
     def stopping_fired(self) -> bool:
@@ -487,6 +554,52 @@ def decision_order(
     return unlogged + logged
 
 
+def consecutive_irrelevant(*, decided: List[str], labels: Dict[str, int]) -> int:
+    """Irrelevant labels in a row at the end of the decision order."""
+
+    count = 0
+    for rid in reversed(decided):
+        if labels[rid] != 0:
+            break
+        count += 1
+    return count
+
+
+@dataclass
+class StoppingState:
+    labels: Dict[str, int]
+    consecutive_irrelevant: int
+    n: int
+    stop: Optional[Dict[str, Any]]
+
+    @property
+    def fired(self) -> bool:
+        return self.consecutive_irrelevant >= self.n
+
+
+def stopping_state(
+    *,
+    review_manager: colrev.review_manager.ReviewManager,
+    task: Dict[str, Any],
+    reviewer: Reviewer,
+    records: Dict[str, Dict[str, Any]],
+) -> StoppingState:
+    """Where the reviewer stands against the stopping rule. Needs no ranking."""
+
+    record_ids = list(task["record_ids"])
+    labels = labels_of(records, record_ids)
+    log = read_log(
+        project_path=review_manager.path, task_id=task["id"], login=reviewer.login
+    )
+    decided = decision_order(labels=labels, log=log, record_ids=record_ids)
+    return StoppingState(
+        labels=labels,
+        consecutive_irrelevant=consecutive_irrelevant(decided=decided, labels=labels),
+        n=int(task["prescreen"]["stopping"]["n"]),
+        stop=active_stop(log),
+    )
+
+
 def rank_queue(
     *,
     review_manager: colrev.review_manager.ReviewManager,
@@ -503,12 +616,7 @@ def rank_queue(
         project_path=review_manager.path, task_id=task["id"], login=reviewer.login
     )
     decided = decision_order(labels=labels, log=log, record_ids=record_ids)
-
-    consecutive = 0
-    for rid in reversed(decided):
-        if labels[rid] != 0:
-            break
-        consecutive += 1
+    consecutive = consecutive_irrelevant(decided=decided, labels=labels)
 
     pool = [rid for rid in record_ids if rid not in labels]
     phase = phase_of(labels)
@@ -544,4 +652,5 @@ def rank_queue(
         phase=phase,
         consecutive_irrelevant=consecutive,
         settings=settings,
+        stop=active_stop(log),
     )

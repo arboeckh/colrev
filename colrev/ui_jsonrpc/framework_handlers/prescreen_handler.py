@@ -118,6 +118,9 @@ class PrescreenRankingState(BaseModel):
     relevant_count: int
     irrelevant_count: int
     stopping: PrescreenStoppingProgress
+    # The reviewer has stopped (``stop_prescreen``) and not screened on
+    # since: their undecided records count as not screened.
+    stopped: bool = False
 
 
 class GetPrescreenQueueResponse(ProjectResponse):
@@ -125,6 +128,19 @@ class GetPrescreenQueueResponse(ProjectResponse):
     records: List[PrescreenQueueRecord]
     # Set only for a task ranked with ASReview.
     ranking: Optional[PrescreenRankingState] = None
+
+
+class StopPrescreenRequest(ProjectScopedRequest):
+    task_id: str
+
+
+class StopPrescreenResponse(ProjectResponse):
+    # The reviewer had already stopped: nothing was written.
+    already_stopped: bool
+    stopped_at: str
+    # Records the reviewer leaves unread. At reconciliation they are "not
+    # screened": excluded unless the other reviewer includes them.
+    not_screened_count: int
 
 
 class PrescreenRecordRequest(ProjectScopedRequest):
@@ -317,6 +333,79 @@ class PrescreenHandler(BaseHandler):
             ),
             remaining_count=remaining_count,
             already_decided=already_decided,
+        )
+
+    # -- stop_prescreen ------------------------------------------------------
+
+    @rpc_method(
+        name="stop_prescreen",
+        request=StopPrescreenRequest,
+        response=StopPrescreenResponse,
+        writes=True,
+        timeout_class="fast",
+    )
+    def stop_prescreen(self, req: StopPrescreenRequest) -> StopPrescreenResponse:
+        """Stop screening an ASReview-ranked task once its stopping rule fired.
+
+        Appends a stop line to the reviewer's screening log and stages it,
+        like a decision. Deciding a record left unread undoes the stop.
+        """
+        assert self.review_manager is not None
+        task = managed_review_utils.reviewer_task(
+            review_manager=self.review_manager,
+            task_id=req.task_id,
+            stage="prescreen",
+        )
+        assert task is not None
+        if task["state"] != "active":
+            raise InvalidStateError(f"Task {task['id']} is no longer active.")
+        if not prescreen_ranking.task_ranks_with_asreview(task):
+            raise InvalidStateError(
+                "Only a prescreen ranked with ASReview can stop before the end "
+                "of its queue."
+            )
+        reviewer = prescreen_ranking.current_reviewer(
+            task, branch=managed_review_utils.current_branch(self.review_manager)
+        )
+        assert reviewer is not None  # reviewer_task checked the branch
+        # Reads records.bib only; the stop line is the one write.
+        self.op(OperationsType.prescreen, notify=False)
+        records_dict = self.review_manager.dataset.load_records_dict() or {}
+        state = prescreen_ranking.stopping_state(
+            review_manager=self.review_manager,
+            task=task,
+            reviewer=reviewer,
+            records=records_dict,
+        )
+        not_screened = len(task["record_ids"]) - len(state.labels)
+        if state.stop is not None:
+            return StopPrescreenResponse(
+                project_id=req.project_id,
+                already_stopped=True,
+                stopped_at=state.stop["at"],
+                not_screened_count=not_screened,
+            )
+        if not state.fired:
+            raise InvalidStateError(
+                "The stopping rule has not fired yet: "
+                f"{state.consecutive_irrelevant} of {state.n} irrelevant in a row."
+            )
+        entry = prescreen_ranking.stop_log_entry(
+            stopping=task["prescreen"]["stopping"],
+            consecutive_irrelevant=state.consecutive_irrelevant,
+            not_screened_count=not_screened,
+        )
+        prescreen_ranking.append_log(
+            review_manager=self.review_manager,
+            task_id=task["id"],
+            login=reviewer.login,
+            entries=[entry],
+        )
+        return StopPrescreenResponse(
+            project_id=req.project_id,
+            already_stopped=False,
+            stopped_at=entry["at"],
+            not_screened_count=not_screened,
         )
 
     # -- prescreen (batch) ---------------------------------------------------
@@ -759,6 +848,7 @@ class PrescreenHandler(BaseHandler):
                     consecutive_irrelevant=queue.consecutive_irrelevant,
                     fired=queue.stopping_fired,
                 ),
+                stopped=queue.stop is not None,
             ),
         )
 

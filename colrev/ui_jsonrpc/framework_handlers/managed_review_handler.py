@@ -126,6 +126,9 @@ class ManagedReviewReconciliationSummary(_ServiceModel):
     resolved_at: str
     auto_resolved_count: int
     manual_conflict_count: int
+    #: Records excluded because no reviewer screened them (ASReview stopping
+    #: rule). Absent on reconciliations applied before it was counted.
+    not_screened_count: Optional[int] = None
     record_count: int
 
 
@@ -169,6 +172,8 @@ class ManagedReviewQueueRecord(_ServiceModel):
 
 
 class ReconciliationReviewerEntry(ManagedReviewReviewer):
+    #: The record's status on the reviewer branch, or ``"not_screened"`` when
+    #: the reviewer stopped an ASReview-ranked prescreen before reading it.
     status: str
     criteria_string: str
     criteria: Dict[str, str]
@@ -178,6 +183,11 @@ class ReconciliationAutoResolution(_ServiceModel):
     selected_reviewer: ReviewerRole
     status: str
     criteria_string: str
+    #: No reviewer screened the record (ASReview stopping rule): it is
+    #: excluded, and the audit says that nobody decided it.
+    not_screened: bool = False
+    #: Why, for a not-screened exclusion.
+    reason: Optional[str] = None
 
 
 class ReconciliationSummaryCounts(_ServiceModel):
@@ -185,6 +195,9 @@ class ReconciliationSummaryCounts(_ServiceModel):
     manual_conflict_count: int
     pending_count: int
     blocked_count: int
+    #: Auto-resolved exclusions of records nobody screened (part of
+    #: ``auto_resolved_count``).
+    not_screened_count: int = 0
     total_count: int
 
 
@@ -242,10 +255,37 @@ class GetManagedReviewTaskQueueResponse(ProjectResponse):
     total_count: int
 
 
+class PrescreenStopRule(_ServiceModel):
+    rule: Literal["n_consecutive_irrelevant"]
+    n: int
+
+
+class PrescreenStop(_ServiceModel):
+    """A reviewer's stop line in their screening log (``stop_prescreen``)."""
+
+    stopped: Literal[True]
+    rule: PrescreenStopRule
+    consecutive_irrelevant: int
+    not_screened_count: int
+    at: str
+
+
+class ReconciliationReviewerScreening(_ServiceModel):
+    """Whether a reviewer of an ASReview-ranked prescreen has stopped."""
+
+    role: ReviewerRole
+    github_login: str
+    stopped: bool
+    stop: Optional[PrescreenStop] = None
+
+
 class GetReconciliationPreviewResponse(ProjectResponse):
     task: ManagedReviewTask
     summary: ReconciliationSummaryCounts
     items: List[ReconciliationPreviewItem]
+    #: One entry per reviewer for a prescreen ranked with ASReview; empty
+    #: otherwise.
+    screening: List[ReconciliationReviewerScreening] = []
 
 
 class ApplyReconciliationResponse(ProjectResponse):

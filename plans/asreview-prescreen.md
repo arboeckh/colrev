@@ -364,6 +364,8 @@ excluded unless the other reviewer includes them.
 
 `stop_prescreen` then appends a `{"stopped": true, "rule": ..., "at": ...}` line to the
 reviewer's log. The reviewer can undo it by screening on, which appends further decisions.
+Only a decision about a record the log has not seen yet undoes the stop: revising an earlier
+decision after stopping reads nothing that was left unread, so the stop holds.
 
 ASReview LAB treats its rule as advice. When the rule fires, it offers "review 20 more" or
 finishing. Whether a reviewer here may also stop before the rule fires is decision D2.

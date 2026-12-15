@@ -1133,6 +1133,18 @@
                 "title": "Manual Conflict Count",
                 "type": "integer"
               },
+              "not_screened_count": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Not Screened Count"
+              },
               "record_count": {
                 "title": "Record Count",
                 "type": "integer"
@@ -1869,6 +1881,18 @@
               "manual_conflict_count": {
                 "title": "Manual Conflict Count",
                 "type": "integer"
+              },
+              "not_screened_count": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Not Screened Count"
               },
               "record_count": {
                 "title": "Record Count",
@@ -3272,6 +3296,18 @@
               "manual_conflict_count": {
                 "title": "Manual Conflict Count",
                 "type": "integer"
+              },
+              "not_screened_count": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Not Screened Count"
               },
               "record_count": {
                 "title": "Record Count",
@@ -4832,6 +4868,11 @@
                 "title": "Relevant Count",
                 "type": "integer"
               },
+              "stopped": {
+                "default": false,
+                "title": "Stopped",
+                "type": "boolean"
+              },
               "stopping": {
                 "$ref": "#/$defs/PrescreenStoppingProgress"
               }
@@ -4974,6 +5015,18 @@
               "manual_conflict_count": {
                 "title": "Manual Conflict Count",
                 "type": "integer"
+              },
+              "not_screened_count": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Not Screened Count"
               },
               "record_count": {
                 "title": "Record Count",
@@ -5260,6 +5313,61 @@
             "title": "ManagedReviewTask",
             "type": "object"
           },
+          "PrescreenStop": {
+            "additionalProperties": true,
+            "description": "A reviewer's stop line in their screening log (``stop_prescreen``).",
+            "properties": {
+              "at": {
+                "title": "At",
+                "type": "string"
+              },
+              "consecutive_irrelevant": {
+                "title": "Consecutive Irrelevant",
+                "type": "integer"
+              },
+              "not_screened_count": {
+                "title": "Not Screened Count",
+                "type": "integer"
+              },
+              "rule": {
+                "$ref": "#/$defs/PrescreenStopRule"
+              },
+              "stopped": {
+                "const": true,
+                "title": "Stopped",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "stopped",
+              "rule",
+              "consecutive_irrelevant",
+              "not_screened_count",
+              "at"
+            ],
+            "title": "PrescreenStop",
+            "type": "object"
+          },
+          "PrescreenStopRule": {
+            "additionalProperties": true,
+            "properties": {
+              "n": {
+                "title": "N",
+                "type": "integer"
+              },
+              "rule": {
+                "const": "n_consecutive_irrelevant",
+                "title": "Rule",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "n"
+            ],
+            "title": "PrescreenStopRule",
+            "type": "object"
+          },
           "PrescreenStoppingRule": {
             "additionalProperties": false,
             "description": "When the reviewer may stop: after ``n`` irrelevant labels in a row.",
@@ -5331,6 +5439,23 @@
               "criteria_string": {
                 "title": "Criteria String",
                 "type": "string"
+              },
+              "not_screened": {
+                "default": false,
+                "title": "Not Screened",
+                "type": "boolean"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Reason"
               },
               "selected_reviewer": {
                 "enum": [
@@ -5478,6 +5603,46 @@
             "title": "ReconciliationReviewerEntry",
             "type": "object"
           },
+          "ReconciliationReviewerScreening": {
+            "additionalProperties": true,
+            "description": "Whether a reviewer of an ASReview-ranked prescreen has stopped.",
+            "properties": {
+              "github_login": {
+                "title": "Github Login",
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "reviewer_a",
+                  "reviewer_b"
+                ],
+                "title": "Role",
+                "type": "string"
+              },
+              "stop": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PrescreenStop"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "stopped": {
+                "title": "Stopped",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "role",
+              "github_login",
+              "stopped"
+            ],
+            "title": "ReconciliationReviewerScreening",
+            "type": "object"
+          },
           "ReconciliationSummaryCounts": {
             "additionalProperties": true,
             "properties": {
@@ -5491,6 +5656,11 @@
               },
               "manual_conflict_count": {
                 "title": "Manual Conflict Count",
+                "type": "integer"
+              },
+              "not_screened_count": {
+                "default": 0,
+                "title": "Not Screened Count",
                 "type": "integer"
               },
               "pending_count": {
@@ -5525,6 +5695,14 @@
           "project_id": {
             "title": "Project Id",
             "type": "string"
+          },
+          "screening": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/ReconciliationReviewerScreening"
+            },
+            "title": "Screening",
+            "type": "array"
           },
           "success": {
             "const": true,
@@ -7248,6 +7426,18 @@
               "manual_conflict_count": {
                 "title": "Manual Conflict Count",
                 "type": "integer"
+              },
+              "not_screened_count": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Not Screened Count"
               },
               "record_count": {
                 "title": "Record Count",
@@ -9633,6 +9823,82 @@
       },
       "timeout_class": "fast",
       "writes": false
+    },
+    "stop_prescreen": {
+      "request": {
+        "additionalProperties": false,
+        "properties": {
+          "base_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Path"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "verbose": {
+            "default": false,
+            "title": "Verbose",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "task_id"
+        ],
+        "title": "StopPrescreenRequest",
+        "type": "object"
+      },
+      "requires_project": true,
+      "response": {
+        "additionalProperties": true,
+        "properties": {
+          "already_stopped": {
+            "title": "Already Stopped",
+            "type": "boolean"
+          },
+          "not_screened_count": {
+            "title": "Not Screened Count",
+            "type": "integer"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "stopped_at": {
+            "title": "Stopped At",
+            "type": "string"
+          },
+          "success": {
+            "const": true,
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "already_stopped",
+          "stopped_at",
+          "not_screened_count"
+        ],
+        "title": "StopPrescreenResponse",
+        "type": "object"
+      },
+      "timeout_class": "fast",
+      "writes": true
     },
     "undo_pdf_not_available": {
       "request": {
