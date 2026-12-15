@@ -52,6 +52,8 @@ AUDITED_WRITERS = {
     "screen",
     "screen_record",
     "search",
+    # Appends a stop line to the reviewer's screening log and stages it.
+    "stop_prescreen",
     "undo_pdf_not_available",
     "update_prescreen_decisions",
     "update_record",
