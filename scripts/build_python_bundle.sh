@@ -47,6 +47,16 @@ WHEEL_CACHE="${CACHE_DIR}/wheels"
 # for `pip install --platform win_amd64`.
 HOST_PYTHON="${HOST_PYTHON:-python3.12}"
 
+# `asreview` (ASReview's model code), installed --no-deps after requirements.txt:
+# its declared dependencies cannot all be installed from wheels. The ones its
+# model code imports are in requirements.txt (scripts/BUNDLE_DEPS.md, "ASReview").
+ASREVIEW_REQUIREMENTS="${REPO_ROOT}/scripts/bundle-asreview-requirements.txt"
+
+# Imports and builds ASReview's default model (ELAS u5), as the ranking worker
+# does. Importing asreview writes synergy_cache.sqlite into the working
+# directory, so run it from a temporary one.
+ASREVIEW_SMOKE_TEST="from asreview.learner import ActiveLearningCycle; from asreview.models.models import get_ai_config; ActiveLearningCycle.from_meta(get_ai_config('elas_u5')['value'])"
+
 # ---- Args ------------------------------------------------------------------
 
 PLATFORM="both"
@@ -224,6 +234,13 @@ install_into_mac_bundle() {
         --upgrade \
         -r "$REPO_ROOT/requirements.txt"
 
+    log "Installing asreview (--no-deps) into mac bundle..."
+    "$bundle_python" -m pip install \
+        --no-deps \
+        --target "$site_packages" \
+        --upgrade \
+        -r "$ASREVIEW_REQUIREMENTS"
+
     log "Installing colrev + internal wheels into mac bundle..."
     "$bundle_python" -m pip install \
         --no-deps \
@@ -255,6 +272,16 @@ install_into_win_bundle() {
         --python-version "$py_version" \
         --only-binary=:all: \
         -r "$win_requirements"
+
+    log "Cross-installing asreview (--no-deps) into windows bundle..."
+    "$HOST_PYTHON" -m pip install \
+        --no-deps \
+        --target "$site_packages" \
+        --upgrade \
+        --platform win_amd64 \
+        --python-version "$py_version" \
+        --only-binary=:all: \
+        -r "$ASREVIEW_REQUIREMENTS"
 
     log "Cross-installing colrev + internal wheels into windows bundle..."
     "$HOST_PYTHON" -m pip install \
@@ -369,6 +396,18 @@ smoke_test_mac() {
     else
         err "Smoke test failed: colrev-jsonrpc --help did not exit 0."
         "${bundle}/bin/colrev-jsonrpc" --help || true
+        exit 1
+    fi
+
+    log "Smoke test: ASReview's ELAS u5 model loads"
+    local tmp
+    tmp="$(mktemp -d)"
+    if ( cd "$tmp" && "${bundle}/bin/python${PYTHON_VERSION%.*}" -c "$ASREVIEW_SMOKE_TEST" ); then
+        rm -rf "$tmp"
+        log "Smoke test passed."
+    else
+        rm -rf "$tmp"
+        err "Smoke test failed: asreview's model code does not import or load in the bundle."
         exit 1
     fi
 }

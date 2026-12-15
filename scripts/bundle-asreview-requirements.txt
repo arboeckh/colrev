@@ -1,0 +1,2 @@
+# Installed with --no-deps after requirements.txt; see scripts/BUNDLE_DEPS.md ("ASReview").
+asreview==3.1.2

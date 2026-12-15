@@ -18,6 +18,8 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
 export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"
 uv pip install --editable ".[dev]"
 colrev install --uv --editable all_internal_packages
+# ASReview's model code, as the bundle has it (scripts/BUNDLE_DEPS.md, "ASReview").
+scripts/agentixxx/install-asreview.sh
 
 # Electron app (pnpm-lock.yaml is the lockfile the build scripts use).
 (cd electron-app && CI=1 pnpm install --frozen-lockfile)
