@@ -374,6 +374,7 @@ export interface PrescreenStoppingRule {
 export interface ManagedReviewReconciliationSummary {
   auto_resolved_count: number;
   manual_conflict_count: number;
+  not_screened_count?: number | null;
   record_count: number;
   resolved_at: string;
   resolved_by: string;
@@ -886,6 +887,7 @@ export interface PrescreenRankingState {
   model: string;
   phase: "random" | "active";
   relevant_count: number;
+  stopped?: boolean;
   stopping: PrescreenStoppingProgress;
 }
 
@@ -906,6 +908,7 @@ export interface GetReconciliationPreviewRequest {
 export interface GetReconciliationPreviewResponse {
   items: ReconciliationPreviewItem[];
   project_id: string;
+  screening?: ReconciliationReviewerScreening[];
   success?: true;
   summary: ReconciliationSummaryCounts;
   task: ManagedReviewTask;
@@ -926,6 +929,8 @@ export interface ReconciliationPreviewItem {
 
 export interface ReconciliationAutoResolution {
   criteria_string: string;
+  not_screened?: boolean;
+  reason?: string | null;
   selected_reviewer: "reviewer_a" | "reviewer_b";
   status: string;
   [k: string]: unknown;
@@ -943,11 +948,41 @@ export interface ReconciliationReviewerEntry {
   status: string;
   [k: string]: unknown;
 }
+/**
+ * Whether a reviewer of an ASReview-ranked prescreen has stopped.
+ */
+
+export interface ReconciliationReviewerScreening {
+  github_login: string;
+  role: "reviewer_a" | "reviewer_b";
+  stop?: PrescreenStop | null;
+  stopped: boolean;
+  [k: string]: unknown;
+}
+/**
+ * A reviewer's stop line in their screening log (``stop_prescreen``).
+ */
+
+export interface PrescreenStop {
+  at: string;
+  consecutive_irrelevant: number;
+  not_screened_count: number;
+  rule: PrescreenStopRule;
+  stopped: true;
+  [k: string]: unknown;
+}
+
+export interface PrescreenStopRule {
+  n: number;
+  rule: "n_consecutive_irrelevant";
+  [k: string]: unknown;
+}
 
 export interface ReconciliationSummaryCounts {
   auto_resolved_count: number;
   blocked_count: number;
   manual_conflict_count: number;
+  not_screened_count?: number;
   pending_count: number;
   total_count: number;
   [k: string]: unknown;
@@ -1725,6 +1760,22 @@ export interface StatusResponse {
   [k: string]: unknown;
 }
 
+export interface StopPrescreenRequest {
+  base_path?: string | null;
+  project_id: string;
+  task_id: string;
+  verbose?: boolean;
+}
+
+export interface StopPrescreenResponse {
+  already_stopped: boolean;
+  not_screened_count: number;
+  project_id: string;
+  stopped_at: string;
+  success?: true;
+  [k: string]: unknown;
+}
+
 export interface UndoPdfNotAvailableRequest {
   base_path?: string | null;
   project_id: string;
@@ -2223,6 +2274,10 @@ export interface RPCMethods {
   "status": {
     params: StatusRequest;
     result: StatusResponse;
+  };
+  "stop_prescreen": {
+    params: StopPrescreenRequest;
+    result: StopPrescreenResponse;
   };
   "undo_pdf_not_available": {
     params: UndoPdfNotAvailableRequest;

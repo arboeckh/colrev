@@ -73,6 +73,19 @@ INCLUSION_STATE_NAMES = {
 TASK_STATES_ACTIVE = {"active"}
 REVIEWER_ROLES = ("reviewer_a", "reviewer_b")
 
+# A reviewer of an ASReview-ranked prescreen who stopped (``stop_prescreen``)
+# never read the records left in their queue. In the reconciliation preview
+# such a record carries this pseudo-status for that reviewer instead of the
+# eligible state, and counts as an exclusion nobody made (§6.8).
+NOT_SCREENED = "not_screened"
+NOT_SCREENED_REASONS = {
+    1: "not screened by the reviewer (ASReview stopping rule)",
+    2: "not screened by either reviewer (ASReview stopping rule)",
+}
+# Where a resolved exclusion came from (the audit's ``exclusion_source``).
+EXCLUSION_BY_PERSON = "person"
+EXCLUSION_NOT_SCREENED = NOT_SCREENED
+
 
 class _StringBibLoader(colrev.loader.bib.BIBLoader):
     """BibTeX loader over a string, so no temporary copy of the file exists.
@@ -887,6 +900,7 @@ class ManagedReviewService:
             reviewer_records[reviewer["role"]] = self._load_records_from_ref(
                 ref=branch_ref, kind=kind
             )
+        screening = self._screening_logs(task=task)
 
         items = []
         summary = {
@@ -894,6 +908,7 @@ class ManagedReviewService:
             "manual_conflict_count": 0,
             "pending_count": 0,
             "blocked_count": 0,
+            "not_screened_count": 0,
             "total_count": len(task["record_ids"]),
         }
 
@@ -942,6 +957,11 @@ class ManagedReviewService:
                     )
 
                 decision = self._extract_decision(kind=kind, record=reviewer_record)
+                if (
+                    decision.status == task["eligible_state"]
+                    and screening.get(reviewer["role"], {}).get("stop") is not None
+                ):
+                    decision.status = NOT_SCREENED
                 reviewer_entries.append(
                     {
                         **reviewer,
@@ -968,25 +988,9 @@ class ManagedReviewService:
                 items.append(item)
                 continue
 
-            eligible_state = task["eligible_state"]
-            if any(
-                reviewer_entry["status"] == eligible_state
-                for reviewer_entry in reviewer_entries
-            ):
-                item["status"] = "pending"
-                summary["pending_count"] += 1
-                items.append(item)
-                continue
-
-            auto_resolution = self._auto_resolution(reviewer_entries)
-            if auto_resolution is not None:
-                item["status"] = "auto"
-                item["auto_resolution"] = auto_resolution
-                summary["auto_resolved_count"] += 1
-            else:
-                item["status"] = "conflict"
-                summary["manual_conflict_count"] += 1
-
+            self._classify_item(
+                item=item, eligible_state=task["eligible_state"], summary=summary
+            )
             items.append(item)
 
         return {
@@ -994,7 +998,72 @@ class ManagedReviewService:
             "task": self._serialize_task(task=task),
             "summary": summary,
             "items": items,
+            "screening": [
+                {
+                    "role": role,
+                    "github_login": entry["github_login"],
+                    "stopped": entry["stop"] is not None,
+                    "stop": entry["stop"],
+                }
+                for role, entry in screening.items()
+            ],
         }
+
+    def _screening_logs(self, *, task: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        """Role -> the reviewer's screening log and the stop in force.
+
+        Only a prescreen ranked with ASReview keeps logs. They are read from
+        the reviewer branches (the copy ``_branch_ref`` picks), as records.bib
+        is, since reconciliation runs on dev.
+        """
+        if not prescreen_ranking.task_ranks_with_asreview(task):
+            return {}
+        git_repo = self.review_manager.dataset.git_repo.repo
+        logs: Dict[str, Dict[str, Any]] = {}
+        for reviewer in task["reviewers"]:
+            branch_ref = self._branch_ref(branch_name=reviewer["branch_name"])
+            log = (
+                prescreen_ranking.read_log_at_ref(
+                    git_repo=git_repo,
+                    ref=branch_ref,
+                    task_id=task["id"],
+                    login=prescreen_ranking.log_login(reviewer),
+                )
+                if branch_ref is not None
+                else []
+            )
+            logs[reviewer["role"]] = {
+                "github_login": reviewer["github_login"],
+                "log": log,
+                "stop": prescreen_ranking.active_stop(log),
+            }
+        return logs
+
+    def _classify_item(
+        self,
+        *,
+        item: Dict[str, Any],
+        eligible_state: str,
+        summary: Dict[str, int],
+    ) -> None:
+        """Set an unblocked item's status (pending / auto / conflict)."""
+
+        reviewer_entries = item["reviewers"]
+        if any(r["status"] == eligible_state for r in reviewer_entries):
+            item["status"] = "pending"
+            summary["pending_count"] += 1
+            return
+
+        auto_resolution = self._auto_resolution(reviewer_entries)
+        if auto_resolution is not None:
+            item["status"] = "auto"
+            item["auto_resolution"] = auto_resolution
+            summary["auto_resolved_count"] += 1
+            if auto_resolution.get("not_screened"):
+                summary["not_screened_count"] += 1
+        else:
+            item["status"] = "conflict"
+            summary["manual_conflict_count"] += 1
 
     @staticmethod
     def _auto_resolution(
@@ -1003,7 +1072,25 @@ class ManagedReviewService:
         """The decision all reviewers share, or None when they disagree.
 
         A lone reviewer has nobody to disagree with, so their decision stands.
+
+        "Not screened" (a reviewer who stopped before the record) agrees with
+        an exclusion and disagrees with an inclusion. A record nobody screened
+        is excluded, and marked so (``not_screened``) for the audit.
         """
+        screened = [r for r in reviewer_entries if r["status"] != NOT_SCREENED]
+        if not screened:
+            return {
+                "selected_reviewer": reviewer_entries[0]["role"],
+                "status": RecordState.rev_prescreen_excluded.name,
+                "criteria_string": "",
+                "not_screened": True,
+                "reason": NOT_SCREENED_REASONS[min(len(reviewer_entries), 2)],
+            }
+        if len(screened) < len(reviewer_entries) and any(
+            r["status"] != RecordState.rev_prescreen_excluded.name for r in screened
+        ):
+            return None
+        reviewer_entries = screened
         first = reviewer_entries[0]
         if any(
             other["status"] != first["status"]
@@ -1041,23 +1128,11 @@ class ManagedReviewService:
             ):
                 continue
 
-            reviewer_entries = item["reviewers"]
             summary["blocked_count"] -= 1
             item["_was_overridden"] = True
-
-            if any(r["status"] == eligible_state for r in reviewer_entries):
-                item["status"] = "pending"
-                summary["pending_count"] += 1
-                continue
-
-            auto_resolution = self._auto_resolution(reviewer_entries)
-            if auto_resolution is not None:
-                item["status"] = "auto"
-                item["auto_resolution"] = auto_resolution
-                summary["auto_resolved_count"] += 1
-            else:
-                item["status"] = "conflict"
-                summary["manual_conflict_count"] += 1
+            self._classify_item(
+                item=item, eligible_state=eligible_state, summary=summary
+            )
 
     def apply_reconciliation(
         self,
@@ -1117,14 +1192,14 @@ class ManagedReviewService:
                 and resolution.get("resolved_criteria_string") is not None
             )
 
+            not_screened = False
             if item["status"] == "auto":
-                selected_role = item["auto_resolution"]["selected_reviewer"]
-                selected_reviewer = next(
-                    r for r in item["reviewers"] if r["role"] == selected_role
-                )
-                resolved_status = selected_reviewer["status"]
-                resolved_criteria_string = selected_reviewer["criteria_string"]
+                auto_resolution = item["auto_resolution"]
+                selected_role = auto_resolution["selected_reviewer"]
+                resolved_status = auto_resolution["status"]
+                resolved_criteria_string = auto_resolution["criteria_string"]
                 resolution_type = "auto"
+                not_screened = bool(auto_resolution.get("not_screened"))
             elif has_custom:
                 resolved_status = resolution["resolved_status"]
                 resolved_criteria_string = self._format_criteria(
@@ -1142,6 +1217,10 @@ class ManagedReviewService:
                     r for r in item["reviewers"] if r["role"] == selected_role
                 )
                 resolved_status = selected_reviewer["status"]
+                if resolved_status == NOT_SCREENED:
+                    # Siding with a reviewer who never read the record is a
+                    # person's exclusion: the one who resolved the conflict.
+                    resolved_status = RecordState.rev_prescreen_excluded.name
                 resolved_criteria_string = selected_reviewer["criteria_string"]
                 resolution_type = "manual"
 
@@ -1160,6 +1239,13 @@ class ManagedReviewService:
                     "resolved_status": resolved_status,
                     "resolved_criteria_string": resolved_criteria_string,
                     "resolution_type": resolution_type,
+                    "exclusion_source": (
+                        None
+                        if resolved_status in INCLUSION_STATE_NAMES
+                        else EXCLUSION_NOT_SCREENED
+                        if not_screened
+                        else EXCLUSION_BY_PERSON
+                    ),
                 }
             )
 
@@ -1212,6 +1298,9 @@ class ManagedReviewService:
                         "selected_reviewer": decision["selected_role"],
                         "resolved_status": resolved_status,
                         "resolved_criteria_string": decision["resolved_criteria_string"],
+                        # "person", or "not_screened" for a record nobody
+                        # read (ASReview stopping rule); None for inclusions.
+                        "exclusion_source": decision["exclusion_source"],
                         "reviewers": item["reviewers"],
                     }
                 )
@@ -1223,6 +1312,7 @@ class ManagedReviewService:
         current_records.update(pending_saves)
         dataset.save_records_dict(current_records)
 
+        screening = self._screening_logs(task=task)
         manifest = self.load_manifest()
         manifest_task = self._find_task(manifest=manifest, task_id=task_id)
         resolved_at = self._now()
@@ -1238,19 +1328,32 @@ class ManagedReviewService:
             "resolved_at": resolved_at,
             "auto_resolved_count": preview["summary"]["auto_resolved_count"],
             "manual_conflict_count": preview["summary"]["manual_conflict_count"],
+            "not_screened_count": preview["summary"]["not_screened_count"],
             "record_count": preview["summary"]["total_count"],
         }
-        manifest["reconciliation_audit"].append(
-            {
-                "task_id": task_id,
-                "kind": manifest_task["kind"],
-                "base_commit": manifest_task["base_commit"],
-                "resolved_by": resolved_by,
-                "resolved_at": resolved_at,
-                "reviewers": manifest_task["reviewers"],
-                "records": audit_rows,
+        audit_entry: Dict[str, Any] = {
+            "task_id": task_id,
+            "kind": manifest_task["kind"],
+            "base_commit": manifest_task["base_commit"],
+            "resolved_by": resolved_by,
+            "resolved_at": resolved_at,
+            "reviewers": manifest_task["reviewers"],
+            "records": audit_rows,
+        }
+        if screening:
+            # The reviewer branches are retired after this: their screening
+            # logs (with each stop and the rule it fired under) live on here.
+            audit_entry["prescreen"] = manifest_task.get("prescreen")
+            audit_entry["screening"] = {
+                role: {
+                    "github_login": entry["github_login"],
+                    "stop": entry["stop"],
+                    "rule": (manifest_task.get("prescreen") or {}).get("stopping"),
+                    "log": entry["log"],
+                }
+                for role, entry in screening.items()
             }
-        )
+        manifest["reconciliation_audit"].append(audit_entry)
 
         # The record writes were saved in one batch above; only the manifest
         # remains to be staged.
@@ -1334,6 +1437,7 @@ class ManagedReviewService:
                 "selected_reviewer",
                 "resolved_status",
                 "resolved_criteria_string",
+                "exclusion_source",
                 "reviewer_a_login",
                 "reviewer_a_status",
                 "reviewer_a_criteria_string",
@@ -1362,6 +1466,8 @@ class ManagedReviewService:
                     "selected_reviewer": row["selected_reviewer"],
                     "resolved_status": row["resolved_status"],
                     "resolved_criteria_string": row["resolved_criteria_string"],
+                    # Audits written before the column existed lack the key.
+                    "exclusion_source": row.get("exclusion_source") or "",
                     "reviewer_a_login": reviewers["reviewer_a"]["github_login"],
                     "reviewer_a_status": reviewers["reviewer_a"]["status"],
                     "reviewer_a_criteria_string": reviewers["reviewer_a"][
