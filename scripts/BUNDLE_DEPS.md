@@ -28,6 +28,30 @@ When the packaged app raises `ModuleNotFoundError: No module named 'X'`:
 Keep the `.in` list minimal — only what the app uses — to avoid bloating the
 bundle.
 
+## ASReview
+
+The prescreen's ranking worker imports ASReview's model code
+(`asreview.learner.ActiveLearningCycle`). `asreview` cannot be listed in the
+`.in` file: `uv pip compile` would resolve its declared dependencies, and
+`datahugger` → `scitree` → `gitignorefile` has no wheel, so neither bundle could
+be installed from wheels (it would also bring in Flask, gevent and waitress,
+which the app does not use). Instead:
+
+- `scripts/bundle-extra-requirements.in` lists the dependencies its model code
+  imports (`scikit-learn`, `sqlalchemy`, `rispy`, `jsonschema`, `filelock`,
+  `synergy_dataset`), so they are compiled into `requirements.txt`.
+- `scripts/bundle-asreview-requirements.txt` pins `asreview` itself, which
+  `build_python_bundle.sh` installs `--no-deps` after `requirements.txt`.
+- The build loads ELAS u5 in the mac bundle as a smoke test, and the Windows
+  workflow does the same, so an ASReview upgrade that imports something new
+  fails the build rather than the app. To upgrade, bump the pin, add what the
+  new version's model code imports to the `.in` file, recompile and rebuild.
+- The dev machine installs the same set (`scripts/agentixxx/install-asreview.sh`).
+
+Importing `asreview` installs a process-wide `requests_cache` and writes
+`synergy_cache.sqlite` into the working directory: only the ranking worker
+imports it, never the JSON-RPC backend process.
+
 ## CI / Windows
 
 The `electron-win-build` workflow does **not** run `uv pip compile`; it consumes

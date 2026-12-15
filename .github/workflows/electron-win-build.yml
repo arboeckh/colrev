@@ -81,13 +81,17 @@ jobs:
         run: bash scripts/build_and_package.sh win unsigned
 
       # From another directory: the launchers find ..\python.exe relative to
-      # themselves, not to the working directory.
+      # themselves, not to the working directory. The ASReview check, the same
+      # as build_python_bundle.sh's on mac, runs in a directory of its own:
+      # importing asreview writes synergy_cache.sqlite into the working directory.
       - name: Smoke test Python bundle
         run: |
-          scripts="$PWD/electron-app/resources/python-win-x64/Scripts"
+          bundle="$PWD/electron-app/resources/python-win-x64"
           cd "$RUNNER_TEMP"
-          "$scripts/colrev-jsonrpc.exe" --help
-          "$scripts/pre-commit.exe" --version
+          "$bundle/Scripts/colrev-jsonrpc.exe" --help
+          "$bundle/Scripts/pre-commit.exe" --version
+          mkdir -p asreview-smoke && cd asreview-smoke
+          "$bundle/python.exe" -c "from asreview.learner import ActiveLearningCycle; from asreview.models.models import get_ai_config; ActiveLearningCycle.from_meta(get_ai_config('elas_u5')['value'])"
 
       - name: Upload installer and portable exe
         uses: actions/upload-artifact@v4

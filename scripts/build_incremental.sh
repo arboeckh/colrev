@@ -140,7 +140,12 @@ hash_files() {
 PYTHON_INPUTS=(
     "$REPO_ROOT/colrev"
     "$REPO_ROOT/pyproject.toml"
+)
+# Hashed whole, whatever their extension: hash_inputs only picks source
+# extensions, which would miss .txt and .sh.
+PYTHON_INPUT_FILES=(
     "$REPO_ROOT/requirements.txt"
+    "$REPO_ROOT/scripts/bundle-asreview-requirements.txt"
     "$REPO_ROOT/scripts/build_python_bundle.sh"
 )
 
@@ -200,7 +205,7 @@ if [[ "$FORCE_ALL" == "1" ]]; then
 fi
 
 echo "Hashing inputs..."
-PYTHON_HASH=$(hash_inputs "${PYTHON_INPUTS[@]}")
+PYTHON_HASH=$( { hash_inputs "${PYTHON_INPUTS[@]}"; hash_files "${PYTHON_INPUT_FILES[@]}"; } | shasum -a 256 | cut -d' ' -f1)
 VITE_HASH=$(hash_inputs "${VITE_INPUTS[@]}")
 
 CACHED_PYTHON=$(read_cache python)
