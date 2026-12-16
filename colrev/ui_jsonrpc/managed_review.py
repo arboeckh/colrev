@@ -136,7 +136,8 @@ def prescreen_automation_report(
     ``excluded_count`` is every record excluded at prescreen now, whoever
     excluded it, so the rest (``excluded_count - not_screened_count``) came
     from a decision. The methods name what ranked and stopped each round
-    whose exclusions count, with that round's share.
+    whose exclusions count, with that round's share, and whether a reviewer
+    of the round stopped before the stopping rule fired (``stopped_early``).
     """
 
     # The latest prescreen audit row of each record, with its round's
@@ -146,7 +147,12 @@ def prescreen_automation_report(
     for entry in audits:
         if entry.get("kind") != "prescreen":
             continue
-        settings = entry.get("prescreen") or {}
+        settings = dict(entry.get("prescreen") or {})
+        settings["stopped_early"] = any(
+            screening.get("stop") is not None
+            and not prescreen_ranking.stop_fired_rule(screening["stop"])
+            for screening in (entry.get("screening") or {}).values()
+        )
         for row in entry.get("records", []):
             latest[row["record_id"]] = (row.get("exclusion_source"), settings)
 
@@ -165,6 +171,7 @@ def prescreen_automation_report(
             "model": settings.get("model"),
             "stopping_rule": stopping.get("rule"),
             "stopping_n": stopping.get("n"),
+            "stopped_early": settings["stopped_early"],
         }
         key = tuple(method.values())
         methods.setdefault(key, {**method, "not_screened_count": 0})
@@ -645,12 +652,12 @@ class ManagedReviewService:
             # A reviewer who stopped an ASReview-ranked prescreen has nothing
             # pending: what they left unread is "not screened" (§6.8), which
             # no longer holds up the reconciliation.
-            stopped = (
-                task["state"] in TASK_STATES_ACTIVE
-                and self._reviewer_stopped(
-                    task=task, reviewer=reviewer, branch_ref=branch_ref
-                )
+            stop = (
+                self._reviewer_stop(task=task, reviewer=reviewer, branch_ref=branch_ref)
+                if task["state"] in TASK_STATES_ACTIVE
+                else None
             )
+            stopped = stop is not None
             reviewer_progress.append(
                 {
                     **reviewer,
@@ -659,6 +666,7 @@ class ManagedReviewService:
                     "pending_count": 0 if stopped else undecided,
                     "stopped": stopped,
                     "not_screened_count": undecided if stopped else 0,
+                    "stopped_early": stopped and not stop["rule_fired"],
                     "available": True,
                     # Only an in-flight task has anything left to share; a
                     # completed task's branches are retired.
@@ -676,20 +684,21 @@ class ManagedReviewService:
         serialized["record_count"] = record_count
         return serialized
 
-    def _reviewer_stopped(
+    def _reviewer_stop(
         self, *, task: Dict[str, Any], reviewer: Dict[str, Any], branch_ref: str
-    ) -> bool:
-        """The reviewer's committed screening log ends in a stop in force."""
+    ) -> Optional[Dict[str, Any]]:
+        """The stop in force at the end of the reviewer's committed screening
+        log, or None."""
 
         if not prescreen_ranking.task_ranks_with_asreview(task):
-            return False
+            return None
         log = prescreen_ranking.read_log_at_ref(
             git_repo=self.review_manager.dataset.git_repo.repo,
             ref=branch_ref,
             task_id=task["id"],
             login=prescreen_ranking.log_login(reviewer),
         )
-        return prescreen_ranking.active_stop(log) is not None
+        return prescreen_ranking.active_stop(log)
 
     def list_tasks(self, *, kind: str) -> Dict[str, Any]:
         """List managed-review tasks for a review step."""

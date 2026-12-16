@@ -215,10 +215,11 @@ describe('reconciliation walkthroughs', () => {
   });
 
   describe('prescreen ranked with ASReview', () => {
-    const stop = (notScreened: number) => ({
+    const stop = (notScreened: number, consecutive = 50) => ({
       stopped: true as const,
       rule: { rule: 'n_consecutive_irrelevant' as const, n: 50 },
-      consecutive_irrelevant: 50,
+      consecutive_irrelevant: consecutive,
+      rule_fired: consecutive >= 50,
       not_screened_count: notScreened,
       at: '2026-12-15T00:00:00Z',
     });
@@ -233,6 +234,7 @@ describe('reconciliation walkthroughs', () => {
     function rankedPreview(
       items: ReconciliationPreviewItem[],
       notScreenedCount: number,
+      bobStop = stop(7),
     ): GetReconciliationPreviewResponse {
       return {
         ...previewOf(items),
@@ -240,7 +242,7 @@ describe('reconciliation walkthroughs', () => {
         task: { id: 't1', reviewers: [{ role: 'reviewer_a' }, { role: 'reviewer_b' }] },
         screening: [
           { role: 'reviewer_a', github_login: 'alice', stopped: false, stop: null },
-          { role: 'reviewer_b', github_login: 'bob', stopped: true, stop: stop(7) },
+          { role: 'reviewer_b', github_login: 'bob', stopped: true, stop: bobStop },
         ],
       } as unknown as GetReconciliationPreviewResponse;
     }
@@ -295,6 +297,17 @@ describe('reconciliation walkthroughs', () => {
       expect(wrapper.find('[data-testid="reconcile-stopped-reviewer_a"]').exists()).toBe(false);
       expect(wrapper.get('[data-testid="reconcile-not-screened-count"]').text()).toBe(
         '2 records that neither reviewer read are excluded as not screened (ASReview stopping rule).',
+      );
+    });
+
+    it('says when a reviewer stopped before the stopping rule fired', async () => {
+      ctx.mock.rpc.on('get_reconciliation_preview', rankedPreview([], 2, stop(7, 12)));
+
+      const wrapper = mount(ReconcileWalkthrough, { props: { taskId: 't1', kind: 'prescreen' } });
+      await flushPromises();
+
+      expect(wrapper.get('[data-testid="reconcile-stopped-reviewer_b"]').text()).toContain(
+        'bob stopped screening before the stopping rule fired (12 of 50 irrelevant in a row), with 7 records unread.',
       );
     });
 

@@ -157,6 +157,8 @@ async function screenUntilStopped(
   await clickWhenEnabled(window, '[data-testid="prescreen-stop-btn"]', 30_000);
   const description = window.locator('[data-testid="prescreen-stop-description"]');
   await expect(description).toContainText(`${remaining} record`);
+  // The rule fired: no warning about stopping early.
+  await expect(window.locator('[data-testid="prescreen-stop-early-warning"]')).toHaveCount(0);
   await clickWhenEnabled(window, '[data-testid="prescreen-stop-confirm"]', 10_000);
 
   await window.waitForSelector('[data-testid="prescreen-complete"]', { timeout: 60_000 });

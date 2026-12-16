@@ -121,6 +121,8 @@ class PrescreenRankingState(BaseModel):
     # The reviewer has stopped (``stop_prescreen``) and not screened on
     # since: their undecided records count as not screened.
     stopped: bool = False
+    # The stop in force came before the stopping rule fired.
+    stopped_early: bool = False
 
 
 class GetPrescreenQueueResponse(ProjectResponse):
@@ -132,12 +134,18 @@ class GetPrescreenQueueResponse(ProjectResponse):
 
 class StopPrescreenRequest(ProjectScopedRequest):
     task_id: str
+    # Stop although the stopping rule has not fired yet. Without it, an early
+    # stop is refused, so a page whose progress is stale cannot stop early
+    # without the reviewer having been warned.
+    early: bool = False
 
 
 class StopPrescreenResponse(ProjectResponse):
     # The reviewer had already stopped: nothing was written.
     already_stopped: bool
     stopped_at: str
+    # The stopping rule had fired when the reviewer stopped.
+    rule_fired: bool
     # Records the reviewer leaves unread. At reconciliation they are "not
     # screened": excluded unless the other reviewer includes them.
     not_screened_count: int
@@ -345,10 +353,13 @@ class PrescreenHandler(BaseHandler):
         timeout_class="fast",
     )
     def stop_prescreen(self, req: StopPrescreenRequest) -> StopPrescreenResponse:
-        """Stop screening an ASReview-ranked task once its stopping rule fired.
+        """Stop screening an ASReview-ranked task.
 
         Appends a stop line to the reviewer's screening log and stages it,
         like a decision. Deciding a record left unread undoes the stop.
+        Before the stopping rule fires, the reviewer may stop only with
+        ``early`` (decision D2: at any time, with a warning); the stop line
+        records whether the rule had fired.
         """
         assert self.review_manager is not None
         task = managed_review_utils.reviewer_task(
@@ -383,12 +394,14 @@ class PrescreenHandler(BaseHandler):
                 project_id=req.project_id,
                 already_stopped=True,
                 stopped_at=state.stop["at"],
+                rule_fired=state.stop["rule_fired"],
                 not_screened_count=not_screened,
             )
-        if not state.fired:
+        if not state.fired and not req.early:
             raise InvalidStateError(
                 "The stopping rule has not fired yet: "
-                f"{state.consecutive_irrelevant} of {state.n} irrelevant in a row."
+                f"{state.consecutive_irrelevant} of {state.n} irrelevant in a row. "
+                "Pass early to stop anyway."
             )
         entry = prescreen_ranking.stop_log_entry(
             stopping=task["prescreen"]["stopping"],
@@ -405,6 +418,7 @@ class PrescreenHandler(BaseHandler):
             project_id=req.project_id,
             already_stopped=False,
             stopped_at=entry["at"],
+            rule_fired=entry["rule_fired"],
             not_screened_count=not_screened,
         )
 
@@ -849,6 +863,7 @@ class PrescreenHandler(BaseHandler):
                     fired=queue.stopping_fired,
                 ),
                 stopped=queue.stop is not None,
+                stopped_early=queue.stop is not None and not queue.stop["rule_fired"],
             ),
         )
 

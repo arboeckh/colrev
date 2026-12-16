@@ -86,7 +86,9 @@ import HelpSection from '@/components/layout/HelpSection.vue';
         otherwise at launch); the page counts them, for example
         <span class="text-ink-800 font-medium">37 of 50 irrelevant in a row</span>.
         Once it fires, <span class="text-ink-800 font-medium">Stop screening</span>
-        ends your review. The records you leave unread are
+        ends your review. You can also stop before it fires: the page warns you
+        first, and the audit and the PRISMA count say that you stopped early.
+        The records you leave unread are
         <span class="text-ink-800 font-medium">not screened</span>: they count as
         excluded, unless the other reviewer includes one, which makes it a
         conflict to resolve at reconciliation. A record neither reviewer read is

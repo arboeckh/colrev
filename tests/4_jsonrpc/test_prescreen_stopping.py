@@ -1,8 +1,9 @@
 #!/usr/bin/env python
 """Stopping an ASReview-ranked prescreen early, and reconciling what nobody read.
 
-``stop_prescreen`` appends a stop line to the reviewer's screening log once the
-stopping rule has fired. The reconciliation then reads each reviewer's log from
+``stop_prescreen`` appends a stop line to the reviewer's screening log: once the
+stopping rule has fired, or before that when the reviewer says so (``early``,
+decision D2). The reconciliation then reads each reviewer's log from
 their branch: an undecided record of a reviewer who stopped is "not screened"
 (``plans/asreview-prescreen.md`` §6.7–6.8).
 
@@ -155,8 +156,8 @@ class TestPrescreenStopping:
             "prescreen_record", task_id=task["id"], record_id=record_id, decision=decision
         )
 
-    def _stop(self, task: dict) -> dict:
-        return self._rpc("stop_prescreen", task_id=task["id"])
+    def _stop(self, task: dict, **params) -> dict:
+        return self._rpc("stop_prescreen", task_id=task["id"], **params)
 
     def _screen(
         self, task: dict, role: str, decisions: list[tuple[str, str]], *, stop: bool
@@ -213,6 +214,7 @@ class TestPrescreenStopping:
 
         error = self._rpc_error("stop_prescreen", task_id=task["id"])
         assert "has not fired yet: 2 of 3 irrelevant in a row" in error["message"]
+        assert "early" in error["message"]
         assert not any(
             entry.get("stopped")
             for entry in prescreen_ranking.read_log(
@@ -223,6 +225,7 @@ class TestPrescreenStopping:
         self._decide(task, "R04", "exclude")
         stopped = self._stop(task)
         assert stopped["already_stopped"] is False
+        assert stopped["rule_fired"] is True
         assert stopped["not_screened_count"] == 8
         log = prescreen_ranking.read_log(
             project_path=self.test_dir, task_id=task["id"], login="alice"
@@ -230,6 +233,7 @@ class TestPrescreenStopping:
         assert log[-1]["stopped"] is True
         assert log[-1]["rule"] == {"rule": "n_consecutive_irrelevant", "n": 3}
         assert log[-1]["consecutive_irrelevant"] == 3
+        assert log[-1]["rule_fired"] is True
         assert log[-1]["at"] == stopped["stopped_at"]
         # Staged with the decisions, for the reviewer's next save.
         staged = self.repo.git.diff("--cached", "--name-only").splitlines()
@@ -238,12 +242,75 @@ class TestPrescreenStopping:
         # Stopping twice writes nothing more.
         again = self._stop(task)
         assert again["already_stopped"] is True
+        assert again["rule_fired"] is True
         assert again["stopped_at"] == stopped["stopped_at"]
         assert len(
             prescreen_ranking.read_log(
                 project_path=self.test_dir, task_id=task["id"], login="alice"
             )
         ) == len(log)
+
+    def test_a_reviewer_can_stop_before_the_rule_fires_when_they_say_so(self):
+        task = self._launch(("alice",))
+        self._checkout(task, "reviewer_a")
+        self._decide(task, "R01", "include")
+        self._decide(task, "R02", "exclude")
+
+        stopped = self._stop(task, early=True)
+        assert stopped["already_stopped"] is False
+        assert stopped["rule_fired"] is False
+        assert stopped["not_screened_count"] == 10
+        log = prescreen_ranking.read_log(
+            project_path=self.test_dir, task_id=task["id"], login="alice"
+        )
+        assert log[-1]["stopped"] is True
+        assert log[-1]["consecutive_irrelevant"] == 1
+        assert log[-1]["rule_fired"] is False
+
+        queue = self._rpc("get_prescreen_queue", task_id=task["id"], limit=100)
+        assert queue["ranking"]["stopped"] is True
+        assert queue["ranking"]["stopped_early"] is True
+        self._rpc("commit_changes", message="Alice stops early")
+        self.repo.git.checkout("dev")
+
+        progress = self._progress(task)["reviewer_a"]
+        assert progress["stopped"] is True
+        assert progress["stopped_early"] is True
+        assert progress["not_screened_count"] == 10
+
+        preview = self._preview(task)
+        assert preview["summary"]["pending_count"] == 0
+        assert preview["summary"]["not_screened_count"] == 10
+        assert preview["screening"][0]["stop"]["rule_fired"] is False
+
+        self._rpc("apply_reconciliation", task_id=task["id"], resolved_by="alice")
+        report = self._rpc("get_prescreen_automation_report")
+        assert report["not_screened_count"] == 10
+        assert report["methods"] == [
+            {
+                "asreview_version": prescreen_ranking.asreview_version(),
+                "model": "elas_u5",
+                "stopping_rule": "n_consecutive_irrelevant",
+                "stopping_n": 3,
+                "stopped_early": True,
+                "not_screened_count": 10,
+            }
+        ]
+
+    def test_a_stop_line_from_before_early_stops_reads_as_fired(self):
+        # Stop lines written before ``rule_fired`` existed were only allowed
+        # once the rule fired.
+        old = {
+            "stopped": True,
+            "rule": {"rule": "n_consecutive_irrelevant", "n": 3},
+            "consecutive_irrelevant": 3,
+            "not_screened_count": 4,
+            "at": "2026-12-15T00:00:00+00:00",
+        }
+        log = [{"record_id": "R01", "label": 0}, old]
+        assert prescreen_ranking.active_stop(log)["rule_fired"] is True
+        assert prescreen_ranking.stop_fired_rule({**old, "consecutive_irrelevant": 1}) is False
+        assert prescreen_ranking.stop_fired_rule({**old, "rule_fired": False}) is False
 
     def test_stop_is_refused_for_a_task_in_dataset_order(self):
         task = self._launch(("alice",), ranking="dataset_order")
@@ -366,6 +433,7 @@ class TestPrescreenStopping:
             "rule": "n_consecutive_irrelevant",
             "n": 3,
         }
+        assert all(s["stop"]["rule_fired"] for s in preview["screening"])
 
     def test_undecided_records_of_a_reviewer_who_has_not_stopped_are_pending(self):
         task = self._launch()
@@ -408,6 +476,7 @@ class TestPrescreenStopping:
         assert progress["reviewer_a"]["stopped"] is True
         assert progress["reviewer_a"]["pending_count"] == 0
         assert progress["reviewer_a"]["not_screened_count"] == 4
+        assert progress["reviewer_a"]["stopped_early"] is False
         # Bob did not: his undecided records are still to come.
         assert progress["reviewer_b"]["completed_count"] == 7
         assert progress["reviewer_b"]["stopped"] is False
@@ -544,6 +613,7 @@ class TestPrescreenStopping:
             "model": "elas_u5",
             "stopping_rule": "n_consecutive_irrelevant",
             "stopping_n": 3,
+            "stopped_early": False,
         }
         report = self._rpc("get_prescreen_automation_report")
         # R03, R04, R06, R07, R08 (both excluded), R05 (siding with Bob, who

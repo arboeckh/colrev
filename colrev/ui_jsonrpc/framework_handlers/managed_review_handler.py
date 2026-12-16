@@ -125,6 +125,8 @@ class ManagedReviewReviewerProgress(ManagedReviewReviewer):
     stopped: bool = False
     #: The records a reviewer who stopped left unread.
     not_screened_count: int = 0
+    #: The reviewer stopped before the stopping rule fired.
+    stopped_early: bool = False
 
 
 class ManagedReviewReconciliationSummary(_ServiceModel):
@@ -272,6 +274,9 @@ class PrescreenStop(_ServiceModel):
     stopped: Literal[True]
     rule: PrescreenStopRule
     consecutive_irrelevant: int
+    #: The stopping rule had fired when the reviewer stopped. A reviewer may
+    #: stop before it does, with a warning.
+    rule_fired: bool
     not_screened_count: int
     at: str
 
@@ -319,6 +324,8 @@ class PrescreenAutomationMethod(_ServiceModel):
     stopping_rule: Optional[Literal["n_consecutive_irrelevant"]] = None
     #: Irrelevant records in a row after which the reviewers could stop.
     stopping_n: Optional[int] = None
+    #: A reviewer of the round stopped before the stopping rule fired.
+    stopped_early: bool = False
     not_screened_count: int
 
 

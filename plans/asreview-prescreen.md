@@ -368,7 +368,13 @@ Only a decision about a record the log has not seen yet undoes the stop: revisin
 decision after stopping reads nothing that was left unread, so the stop holds.
 
 ASReview LAB treats its rule as advice. When the rule fires, it offers "review 20 more" or
-finishing. Whether a reviewer here may also stop before the rule fires is decision D2.
+finishing. Here a reviewer may also stop before the rule fires (decision D2): the Stop
+screening button is there all along, and before the rule fires the confirmation warns that it
+has not ("12 of 50 irrelevant in a row") and stops with `stop_prescreen(early: true)`, which
+the backend requires for an early stop. The stop line records `rule_fired`. The reconcile
+summary, the reviewer progress ("stopped early") and the PRISMA method ("stopping rule 50
+irrelevant in a row, stopped before it fired") say so. Stop lines written before this lack
+`rule_fired`; they were only allowed once the rule fired, and read as fired.
 
 ### 6.8 Reconciliation when reviewers stop early
 
@@ -472,6 +478,14 @@ of "not screened".
 
 Each decision below has a default that is easy to change later. The work can start on the
 defaults.
+
+Decided (2026-12-16, in "Decide how the ASReview-ranked prescreen stops and reconciles"; the
+owner asked for the best choice to be made and built): D1, D3, D4 and D5 keep their defaults.
+D2 changes: a reviewer may stop at any time, with a warning before the rule fires, and the stop
+records whether it had (§6.7). A hard gate invites a reviewer who has a reason to stop (a
+protocol's own criterion, such as SAFE's minimum share and time limit) to click Exclude until
+the rule fires, which writes exclusions nobody made into the decisions; an early stop that is
+recorded and reported is the honest version of the same thing.
 
 | # | Question | Default here | Why |
 |---|---|---|---|

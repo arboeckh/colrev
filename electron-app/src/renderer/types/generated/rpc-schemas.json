@@ -1273,6 +1273,11 @@
                 "title": "Stopped",
                 "type": "boolean"
               },
+              "stopped_early": {
+                "default": false,
+                "title": "Stopped Early",
+                "type": "boolean"
+              },
               "unpublished_count": {
                 "default": 0,
                 "title": "Unpublished Count",
@@ -2030,6 +2035,11 @@
               "stopped": {
                 "default": false,
                 "title": "Stopped",
+                "type": "boolean"
+              },
+              "stopped_early": {
+                "default": false,
+                "title": "Stopped Early",
                 "type": "boolean"
               },
               "unpublished_count": {
@@ -3457,6 +3467,11 @@
                 "title": "Stopped",
                 "type": "boolean"
               },
+              "stopped_early": {
+                "default": false,
+                "title": "Stopped Early",
+                "type": "boolean"
+              },
               "unpublished_count": {
                 "default": 0,
                 "title": "Unpublished Count",
@@ -4740,6 +4755,11 @@
                 "title": "Not Screened Count",
                 "type": "integer"
               },
+              "stopped_early": {
+                "default": false,
+                "title": "Stopped Early",
+                "type": "boolean"
+              },
               "stopping_n": {
                 "anyOf": [
                   {
@@ -5043,6 +5063,11 @@
                 "title": "Stopped",
                 "type": "boolean"
               },
+              "stopped_early": {
+                "default": false,
+                "title": "Stopped Early",
+                "type": "boolean"
+              },
               "stopping": {
                 "$ref": "#/$defs/PrescreenStoppingProgress"
               }
@@ -5326,6 +5351,11 @@
                 "title": "Stopped",
                 "type": "boolean"
               },
+              "stopped_early": {
+                "default": false,
+                "title": "Stopped Early",
+                "type": "boolean"
+              },
               "unpublished_count": {
                 "default": 0,
                 "title": "Unpublished Count",
@@ -5512,6 +5542,10 @@
               "rule": {
                 "$ref": "#/$defs/PrescreenStopRule"
               },
+              "rule_fired": {
+                "title": "Rule Fired",
+                "type": "boolean"
+              },
               "stopped": {
                 "const": true,
                 "title": "Stopped",
@@ -5522,6 +5556,7 @@
               "stopped",
               "rule",
               "consecutive_irrelevant",
+              "rule_fired",
               "not_screened_count",
               "at"
             ],
@@ -7745,6 +7780,11 @@
               "stopped": {
                 "default": false,
                 "title": "Stopped",
+                "type": "boolean"
+              },
+              "stopped_early": {
+                "default": false,
+                "title": "Stopped Early",
                 "type": "boolean"
               },
               "unpublished_count": {
@@ -10030,6 +10070,11 @@
             "default": null,
             "title": "Base Path"
           },
+          "early": {
+            "default": false,
+            "title": "Early",
+            "type": "boolean"
+          },
           "project_id": {
             "title": "Project Id",
             "type": "string"
@@ -10067,6 +10112,10 @@
             "title": "Project Id",
             "type": "string"
           },
+          "rule_fired": {
+            "title": "Rule Fired",
+            "type": "boolean"
+          },
           "stopped_at": {
             "title": "Stopped At",
             "type": "string"
@@ -10082,6 +10131,7 @@
           "project_id",
           "already_stopped",
           "stopped_at",
+          "rule_fired",
           "not_screened_count"
         ],
         "title": "StopPrescreenResponse",

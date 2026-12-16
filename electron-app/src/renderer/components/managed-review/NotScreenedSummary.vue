@@ -29,8 +29,10 @@ const visible = computed(() => stopped.value.length > 0 || props.notScreenedCoun
       :key="entry.role"
       :data-testid="`reconcile-stopped-${entry.role}`"
     >
-      {{ entry.github_login }} stopped screening when the stopping rule fired
-      ({{ entry.stop!.rule.n }} irrelevant in a row), with
+      {{ entry.github_login }} stopped screening
+      {{ entry.stop!.rule_fired
+        ? `when the stopping rule fired (${entry.stop!.rule.n} irrelevant in a row)`
+        : `before the stopping rule fired (${entry.stop!.consecutive_irrelevant} of ${entry.stop!.rule.n} irrelevant in a row)` }}, with
       {{ entry.stop!.not_screened_count }} record{{ entry.stop!.not_screened_count === 1 ? '' : 's' }} unread.
     </p>
     <p v-if="notScreenedCount > 0" data-testid="reconcile-not-screened-count">

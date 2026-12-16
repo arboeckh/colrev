@@ -392,6 +392,7 @@ export interface ManagedReviewReviewerProgress {
   pending_count: number;
   role: "reviewer_a" | "reviewer_b";
   stopped?: boolean;
+  stopped_early?: boolean;
   unpublished_count?: number;
   [k: string]: unknown;
 }
@@ -883,6 +884,7 @@ export interface PrescreenAutomationMethod {
   asreview_version?: string | null;
   model?: string | null;
   not_screened_count: number;
+  stopped_early?: boolean;
   stopping_n?: number | null;
   stopping_rule?: "n_consecutive_irrelevant" | null;
   [k: string]: unknown;
@@ -917,6 +919,7 @@ export interface PrescreenRankingState {
   phase: "random" | "active";
   relevant_count: number;
   stopped?: boolean;
+  stopped_early?: boolean;
   stopping: PrescreenStoppingProgress;
 }
 
@@ -997,6 +1000,7 @@ export interface PrescreenStop {
   consecutive_irrelevant: number;
   not_screened_count: number;
   rule: PrescreenStopRule;
+  rule_fired: boolean;
   stopped: true;
   [k: string]: unknown;
 }
@@ -1791,6 +1795,7 @@ export interface StatusResponse {
 
 export interface StopPrescreenRequest {
   base_path?: string | null;
+  early?: boolean;
   project_id: string;
   task_id: string;
   verbose?: boolean;
@@ -1800,6 +1805,7 @@ export interface StopPrescreenResponse {
   already_stopped: boolean;
   not_screened_count: number;
   project_id: string;
+  rule_fired: boolean;
   stopped_at: string;
   success?: true;
   [k: string]: unknown;
