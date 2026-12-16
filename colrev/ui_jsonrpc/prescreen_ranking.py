@@ -410,15 +410,37 @@ def log_entry(
 def stop_log_entry(
     *, stopping: Dict[str, Any], consecutive_irrelevant: int, not_screened_count: int
 ) -> Dict[str, Any]:
-    """The line ``stop_prescreen`` appends: the reviewer stops here (§6.7)."""
+    """The line ``stop_prescreen`` appends: the reviewer stops here (§6.7).
 
+    ``rule_fired`` says whether the stopping rule had fired. A reviewer may
+    stop before it does (decision D2); the audit and the PRISMA report say so.
+    """
+
+    n = int(stopping["n"])
     return {
         "stopped": True,
-        "rule": {"rule": stopping["rule"], "n": int(stopping["n"])},
+        "rule": {"rule": stopping["rule"], "n": n},
         "consecutive_irrelevant": consecutive_irrelevant,
+        "rule_fired": consecutive_irrelevant >= n,
         "not_screened_count": not_screened_count,
         "at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def stop_fired_rule(stop: Dict[str, Any]) -> bool:
+    """Whether the stopping rule had fired when the reviewer stopped.
+
+    Stop lines written before a reviewer could stop early lack
+    ``rule_fired``: those stops were only allowed once the rule fired.
+    """
+
+    if "rule_fired" in stop:
+        return bool(stop["rule_fired"])
+    rule = stop.get("rule") or {}
+    try:
+        return int(stop.get("consecutive_irrelevant", 0)) >= int(rule["n"])
+    except (KeyError, TypeError, ValueError):
+        return True
 
 
 def active_stop(log: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -440,7 +462,9 @@ def active_stop(log: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             continue
         seen.add(record_id)
         stop = None
-    return stop
+    if stop is None:
+        return None
+    return {**stop, "rule_fired": stop_fired_rule(stop)}
 
 
 # ---------------------------------------------------------------------------

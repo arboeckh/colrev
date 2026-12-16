@@ -41,11 +41,27 @@ def _row(record_id: str, status: str, source) -> dict:
     return row
 
 
-def _audit(kind: str, rows: list, settings=None) -> dict:
+def _audit(kind: str, rows: list, settings=None, stops=None) -> dict:
     entry = {"task_id": f"{kind}-1", "kind": kind, "records": rows}
     if settings is not None:
         entry["prescreen"] = settings
+    if stops is not None:
+        entry["screening"] = {
+            role: {"github_login": role, "stop": stop, "log": []}
+            for role, stop in stops.items()
+        }
     return entry
+
+
+def _stop(consecutive: int, n: int, **extra) -> dict:
+    return {
+        "stopped": True,
+        "rule": {"rule": "n_consecutive_irrelevant", "n": n},
+        "consecutive_irrelevant": consecutive,
+        "not_screened_count": 5,
+        "at": "2026-12-16T00:00:00+00:00",
+        **extra,
+    }
 
 
 def test_counts_only_not_screened_exclusions_still_excluded():
@@ -100,6 +116,7 @@ def test_counts_only_not_screened_exclusions_still_excluded():
             "model": "elas_u5",
             "stopping_rule": "n_consecutive_irrelevant",
             "stopping_n": 50,
+            "stopped_early": False,
             "not_screened_count": 2,
         },
         {
@@ -107,6 +124,7 @@ def test_counts_only_not_screened_exclusions_still_excluded():
             "model": "elas_u5",
             "stopping_rule": "n_consecutive_irrelevant",
             "stopping_n": 100,
+            "stopped_early": False,
             "not_screened_count": 1,
         },
     ]
@@ -117,3 +135,35 @@ def test_no_audit_means_nothing_automatic():
         audits=[], record_statuses={"A": EXCLUDED, "B": INCLUDED}
     )
     assert report == {"excluded_count": 1, "not_screened_count": 0, "methods": []}
+
+
+def test_a_round_where_a_reviewer_stopped_before_the_rule_fired_says_so():
+    audits = [
+        # Both stopped once the rule fired (a stop line from before
+        # ``rule_fired`` existed: derived from the count).
+        _audit(
+            "prescreen",
+            [_row("A1", EXCLUDED, "not_screened")],
+            _settings("3.1.2", 50),
+            stops={"reviewer_a": _stop(50, 50), "reviewer_b": _stop(61, 50)},
+        ),
+        # Bob stopped early; Alice stopped when the rule fired.
+        _audit(
+            "prescreen",
+            [_row("B1", EXCLUDED, "not_screened"), _row("B2", EXCLUDED, "not_screened")],
+            _settings("3.1.2", 50),
+            stops={
+                "reviewer_a": _stop(50, 50, rule_fired=True),
+                "reviewer_b": _stop(12, 50, rule_fired=False),
+            },
+        ),
+    ]
+    statuses = {"A1": EXCLUDED, "B1": EXCLUDED, "B2": EXCLUDED}
+
+    report = prescreen_automation_report(audits=audits, record_statuses=statuses)
+
+    assert report["not_screened_count"] == 3
+    assert [(m["stopped_early"], m["not_screened_count"]) for m in report["methods"]] == [
+        (False, 1),
+        (True, 2),
+    ]

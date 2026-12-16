@@ -223,14 +223,19 @@ const isStopping = ref(false);
 let shownIds = new Set<string>();
 
 const stoppingProgress = computed(() => ranking.value?.stopping ?? null);
+const ruleFired = computed(() => stoppingProgress.value?.fired === true);
+/** A reviewer may stop at any time; before the rule fires, the confirmation
+ * warns them and the stop is recorded as early. */
 const canStop = computed(
   () =>
     isRanked.value &&
     !isEditMode.value &&
     !isStopped.value &&
-    stoppingProgress.value?.fired === true &&
+    stoppingProgress.value != null &&
     totalCount.value > 0,
 );
+/** The stop in force came before the stopping rule fired. */
+const stoppedEarly = computed(() => isStopped.value && ranking.value?.stopped_early === true);
 const isRandomPhase = computed(() => ranking.value?.phase === 'random');
 
 // The queue holds every record of the round, so the palette searches all of it.
@@ -326,7 +331,7 @@ const statusCounts = computed(() => projects.currentStatus?.currently ?? null);
 const isPrescreenComplete = computed(() => {
   // Local flag set immediately when the last decision is made — no refresh needed
   if (allDecisionsMade.value) return true;
-  // Stopping when the rule fired ends the round as the end of the queue does.
+  // Stopping ends the round as the end of the queue does.
   if (isStopped.value) return true;
   return isReviewStepComplete(projects.payloadSteps?.prescreen);
 });
@@ -993,8 +998,9 @@ async function exitEditMode() {
 
 // --- Stopping (ASReview) -----------------------------------------------------
 
-/** Stop screening once the stopping rule fired: what is left unread counts as
- * not screened. The stop is staged like a decision and saved with them. */
+/** Stop screening: what is left unread counts as not screened. Before the
+ * stopping rule fires, the stop is early (the reviewer was warned). The stop
+ * is staged like a decision and saved with them. */
 async function stopScreening() {
   const taskId = managedTask.value?.id;
   if (!projects.currentProjectId || !taskId || isStopping.value || isReadOnly.value) return;
@@ -1007,13 +1013,16 @@ async function stopScreening() {
     const response = await backend.call('stop_prescreen', {
       project_id: projects.currentProjectId,
       task_id: taskId,
+      early: !ruleFired.value,
     });
     if (!guard.isCurrent()) return;
     isStopConfirmOpen.value = false;
     notScreenedCount.value = response.not_screened_count;
     isStopped.value = true;
     screeningOnAfterStop.value = false;
-    if (ranking.value) ranking.value = { ...ranking.value, stopped: true };
+    if (ranking.value) {
+      ranking.value = { ...ranking.value, stopped: true, stopped_early: !response.rule_fired };
+    }
     queue.value = [];
     isRefreshingFinalCounts.value = true;
     try {
@@ -1211,7 +1220,9 @@ onUnmounted(() => {
       <template v-if="isStopped">
         <h3 class="text-lg font-medium mb-1" data-testid="prescreen-stopped-title">Screening stopped</h3>
         <p class="text-sm text-muted-foreground mb-6 max-w-md" data-testid="prescreen-stopped-text">
-          You stopped when the stopping rule fired.
+          {{ stoppedEarly
+            ? 'You stopped before the stopping rule fired.'
+            : 'You stopped when the stopping rule fired.' }}
           {{ notScreenedCount }} record{{ notScreenedCount === 1 ? ' was' : 's were' }} left unread.
           {{ solo
             ? 'Finishing the prescreen excludes them as not screened.'
@@ -1508,6 +1519,8 @@ onUnmounted(() => {
           <Button
             v-if="canStop"
             size="sm"
+            :variant="ruleFired ? 'default' : 'outline'"
+            :title="ruleFired ? undefined : 'The stopping rule has not fired yet. You can stop anyway.'"
             class="h-7 text-xs"
             :disabled="isReadOnly || isStopping"
             data-testid="prescreen-stop-btn"
@@ -1565,8 +1578,17 @@ onUnmounted(() => {
     <Dialog v-model:open="isStopConfirmOpen">
       <DialogContent class="sm:max-w-[440px]" data-testid="prescreen-stop-dialog">
         <DialogHeader>
-          <DialogTitle>Stop screening?</DialogTitle>
+          <DialogTitle>{{ ruleFired ? 'Stop screening?' : 'Stop before the stopping rule fires?' }}</DialogTitle>
           <DialogDescription data-testid="prescreen-stop-description">
+            <span
+              v-if="!ruleFired && stoppingProgress"
+              class="block mb-2 text-amber-600 dark:text-amber-400"
+              data-testid="prescreen-stop-early-warning"
+            >
+              The stopping rule has not fired: {{ stoppingProgress.consecutive_irrelevant }} of
+              {{ stoppingProgress.n }} irrelevant in a row. Relevant records may still be
+              in your queue. The audit and the PRISMA count record that you stopped early.
+            </span>
             {{ totalCount }} record{{ totalCount === 1 ? '' : 's' }} stay unread.
             {{ solo
               ? 'When you finish the prescreen, they are excluded as not screened (ASReview stopping rule).'
@@ -1578,6 +1600,7 @@ onUnmounted(() => {
           <Button
             variant="ghost"
             :disabled="isStopping"
+            data-testid="prescreen-stop-cancel"
             @click="isStopConfirmOpen = false"
           >
             Keep screening
@@ -1588,7 +1611,7 @@ onUnmounted(() => {
             @click="stopScreening"
           >
             <Loader2 v-if="isStopping" class="h-4 w-4 mr-1.5 animate-spin" />
-            Stop screening
+            {{ ruleFired ? 'Stop screening' : 'Stop early' }}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -903,13 +903,14 @@ describe('PrescreenPage ranked with ASReview', () => {
         already_decided: false,
       };
     });
-    ctx.mock.rpc.on('stop_prescreen', () => {
+    ctx.mock.rpc.on('stop_prescreen', (params) => {
       stopped = true;
       return {
         success: true,
         project_id: 'lit-review',
         already_stopped: false,
         stopped_at: '2026-12-15T00:00:00Z',
+        rule_fired: params.early !== true,
         not_screened_count: ids.length - decided.size,
       };
     });
@@ -994,12 +995,13 @@ describe('PrescreenPage ranked with ASReview', () => {
     expect(progress()).toBe('0 of 2 irrelevant in a row');
     await decide(wrapper, 'exclude');
     expect(progress()).toBe('1 of 2 irrelevant in a row');
-    expect(wrapper.find('[data-testid="prescreen-stop-btn"]').exists()).toBe(false);
     await decide(wrapper, 'exclude');
     expect(progress()).toBe('2 of 2 irrelevant in a row');
 
     await wrapper.get('[data-testid="prescreen-stop-btn"]').trigger('click');
     await flushPromises();
+    expect(bodyTestId('prescreen-stop-early-warning')).toBeNull();
+    expect(bodyTestId('prescreen-stop-confirm')?.textContent?.trim()).toBe('Stop screening');
     expect(bodyTestId('prescreen-stop-description')?.textContent).toContain(
       '3 records stay unread',
     );
@@ -1010,23 +1012,61 @@ describe('PrescreenPage ranked with ASReview', () => {
     bodyTestId('prescreen-stop-confirm')!.click();
     await flushPromises();
 
-    expect(ctx.mock.rpc.callsTo('stop_prescreen')[0].params).toMatchObject({ task_id: 't1' });
+    expect(ctx.mock.rpc.callsTo('stop_prescreen')[0].params).toMatchObject({
+      task_id: 't1',
+      early: false,
+    });
     expect(wrapper.find('[data-testid="prescreen-complete"]').exists()).toBe(true);
     expect(wrapper.get('[data-testid="prescreen-stopped-title"]').text()).toBe('Screening stopped');
+    expect(wrapper.get('[data-testid="prescreen-stopped-text"]').text()).toContain(
+      'You stopped when the stopping rule fired.',
+    );
     expect(wrapper.get('[data-testid="prescreen-complete-unread"]').text()).toBe('3');
   });
 
-  it('takes the stop back from an include', async () => {
+  it('lets the reviewer stop before the rule fires, after a warning', async () => {
+    vi.spyOn(useProjectDataStore(), 'refreshNow').mockResolvedValue();
+    const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
+    await decide(wrapper, 'include');
+    await decide(wrapper, 'exclude');
+
+    await wrapper.get('[data-testid="prescreen-stop-btn"]').trigger('click');
+    await flushPromises();
+    expect(bodyTestId('prescreen-stop-early-warning')?.textContent).toContain(
+      'The stopping rule has not fired: 1 of 2 irrelevant in a row.',
+    );
+    expect(bodyTestId('prescreen-stop-confirm')?.textContent?.trim()).toBe('Stop early');
+
+    bodyTestId('prescreen-stop-confirm')!.click();
+    await flushPromises();
+
+    expect(ctx.mock.rpc.callsTo('stop_prescreen')[0].params).toMatchObject({
+      task_id: 't1',
+      early: true,
+    });
+    expect(wrapper.get('[data-testid="prescreen-stopped-text"]').text()).toContain(
+      'You stopped before the stopping rule fired.',
+    );
+    expect(wrapper.get('[data-testid="prescreen-complete-unread"]').text()).toBe('4');
+  });
+
+  it('makes the stop early again after an include', async () => {
     const wrapper = await mountPage(ctx, 'review/prescreen/t1/me');
     await decide(wrapper, 'exclude');
     await decide(wrapper, 'exclude');
-    expect(wrapper.find('[data-testid="prescreen-stop-btn"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="prescreen-stop-btn"]').trigger('click');
+    await flushPromises();
+    expect(bodyTestId('prescreen-stop-early-warning')).toBeNull();
+    bodyTestId('prescreen-stop-cancel')!.click();
+    await flushPromises();
 
     await decide(wrapper, 'include');
-    expect(wrapper.find('[data-testid="prescreen-stop-btn"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="prescreen-stopping-progress"]').text()).toBe(
       '0 of 2 irrelevant in a row',
     );
+    await wrapper.get('[data-testid="prescreen-stop-btn"]').trigger('click');
+    await flushPromises();
+    expect(bodyTestId('prescreen-stop-early-warning')).not.toBeNull();
   });
 
   it('opens on the completion screen after a stop, and can screen on', async () => {

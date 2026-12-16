@@ -790,10 +790,10 @@ defineExpose({ refreshData, activeTask, tasks });
               </span>
               <span
                 v-if="reviewer.stopped"
-                :title="`Stopped when the stopping rule fired. ${reviewer.not_screened_count} record${reviewer.not_screened_count === 1 ? ' was' : 's were'} left unread.`"
+                :title="`Stopped ${reviewer.stopped_early ? 'before' : 'when'} the stopping rule fired. ${reviewer.not_screened_count} record${reviewer.not_screened_count === 1 ? ' was' : 's were'} left unread.`"
                 :data-testid="`reviewer-stopped-${reviewer.github_login}`"
               >
-                stopped · {{ reviewer.not_screened_count }} not screened
+                {{ reviewer.stopped_early ? 'stopped early' : 'stopped' }} · {{ reviewer.not_screened_count }} not screened
               </span>
               <span :data-testid="`reviewer-progress-${reviewer.github_login}`">{{ reviewer.completed_count }} / {{ displayTask.record_count }}</span>
             </span>
